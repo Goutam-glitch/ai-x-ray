@@ -1,0 +1,16 @@
+node_modules/
+dist/
+*.tsbuildinfo
+__pycache__/
+.venv/
+# secrets never belong in this repo
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+# model weights are downloaded by the browser, not committed
+*.onnx
+*.safetensors
+*.bin
+.DS_Store

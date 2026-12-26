@@ -1,0 +1,28 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-ink: #0c0e10;
+  --color-panel: #111417;
+  --color-raised: #181c20;
+  --color-line: #262c31;
+  --color-edge: #3d464d;
+  --color-text: #e9edef;
+  --color-soft: #a9b3ba;
+  --color-dim: #7f8b93;
+  --color-signal: #38bdf0;
+  --color-sample: #e0a94a;
+  --font-sans: 'Archivo Variable', system-ui, sans-serif;
+  --font-mono: 'Commit Mono', ui-monospace, monospace;
+}
+@layer base {
+  html { color-scheme: dark; }
+  body { background: var(--color-ink); color: var(--color-text); font-family: var(--font-sans); font-size: 15px; line-height: 1.5; }
+  button:not(:disabled), select, summary { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-signal); outline-offset: 2px; }
+  h1, h2, h3 { text-wrap: balance; }
+}
+@layer components {
+  .btn { @apply border border-edge px-3 py-1.5 text-sm text-text hover:border-soft disabled:opacity-40 disabled:hover:border-edge; }
+  .btn-primary { @apply border border-signal bg-signal px-4 py-2 text-sm font-semibold text-ink hover:bg-text hover:border-text disabled:opacity-40; }
+  .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+}
