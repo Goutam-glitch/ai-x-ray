@@ -35,6 +35,7 @@ const ERRORS = {
 }
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 let worker: Worker | null = null
+let loaded = false
 
 export const useStore = create<State>((set, get) => {
   let question = ''
@@ -44,6 +45,7 @@ export const useStore = create<State>((set, get) => {
       case 'progress': return set({ status: { kind: 'loading', share: m.loaded / m.total } })
       case 'preparing': return set({ status: { kind: 'preparing' } })
       case 'start':
+        loaded = true
         return set({
           trace: { id: crypto.randomUUID(), question, createdAt: Date.now(), ...m.data, passes: [], answer: '', ended: null },
           status: { kind: 'writing' }, segments: [], playhead: 0, playing: false, block: null, head: null, pos: null,
@@ -71,11 +73,11 @@ export const useStore = create<State>((set, get) => {
     ask(q) {
       if (!q.trim() || get().status.kind !== 'idle') return
       question = q.trim()
-      set({ error: null, playing: false, status: { kind: 'reading' } })
+      set({ error: null, playing: false, status: loaded ? { kind: 'reading' } : { kind: 'loading', share: 0 } })
       if (!worker) {
         worker = new Worker(new URL('./model.worker.ts', import.meta.url), { type: 'module' })
         worker.onmessage = receive
-        worker.onerror = () => { worker?.terminate(); worker = null; set({ status: { kind: 'idle' }, error: ERRORS.download }) }
+        worker.onerror = () => { worker?.terminate(); worker = null; loaded = false; set({ status: { kind: 'idle' }, error: ERRORS.download }) }
       }
       const base = new URL('model/', new URL(import.meta.env.BASE_URL, location.href.split('#')[0])).href
       worker.postMessage({ type: 'run', question, base } satisfies ToWorker)

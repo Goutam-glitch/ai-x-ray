@@ -11,6 +11,13 @@ const NetworkScene = lazy(() => import('../visualization/NetworkScene').then((m)
 /** The full answer, with the tokens chosen by this point of the replay in white. */
 function Answer({ generated }: { generated: number }) {
   const { trace, status } = useStore()
+  if (status.kind === 'loading' || status.kind === 'preparing')
+    return (
+      <div className="shrink-0 border-t border-signal bg-raised px-4 py-3">
+        <p>{status.kind === 'loading' ? `Downloading the AI model: ${Math.round(status.share * 100)}%` : 'Starting the AI model…'}</p>
+        <p className="mt-1 text-sm text-soft">Your question will be answered automatically. Keep this tab open.</p>
+      </div>
+    )
   if (!trace?.passes.length) return null
   const live = status.kind === 'writing'
   const out = trace.tokens.slice(trace.promptLength)

@@ -43,7 +43,7 @@ export function Dock() {
   const [q, setQ] = useState('')
   const idle = status.kind === 'idle'
   const can = idle && segments.length > 0
-  const text = status.kind === 'loading' ? `Downloading the model, ${Math.round(status.share * 100)}%`
+  const text = status.kind === 'loading' ? `Getting the model ready, ${Math.round(status.share * 100)}% of 136 MB. This is only needed the first time.`
     : status.kind === 'preparing' ? 'Starting the model. This takes a few seconds.'
     : status.kind === 'reading' ? 'Reading your question' : status.kind === 'writing' ? 'Writing the answer' : null
   return (
@@ -58,7 +58,7 @@ export function Dock() {
         <input id="q" value={q} onChange={(e) => setQ(e.target.value)} maxLength={600} autoComplete="off" placeholder="Ask something short, such as: What is your name?"
           className="min-w-0 flex-1 border border-edge bg-ink px-3 py-2 placeholder:text-dim" />
         {status.kind === 'writing' ? <button type="button" className="btn shrink-0" onClick={stop}>Stop</button>
-          : <button className="btn-primary shrink-0" disabled={!idle || !q.trim()}>Ask</button>}
+          : <button className="btn-primary shrink-0" disabled={!idle || !q.trim()}>{idle ? 'Ask' : status.kind === 'loading' ? `${Math.round(status.share * 100)}%` : 'Wait'}</button>}
       </form>
       {text && (
         <div role="status" className="mt-2 text-sm text-soft">{text}

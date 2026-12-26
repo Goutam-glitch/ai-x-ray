@@ -28,18 +28,32 @@ async function load(base: string) {
   const cache = await caches.open(name).catch(() => null)
   if (cache) for (const k of await caches.keys()) if (k.startsWith('ai-x-ray-') && k !== name) await caches.delete(k)
   const bytes = new Uint8Array(manifest.bytes)
-  let at = 0
-  for (const part of manifest.parts) {
-    const url = `${base}${part}?v=${manifest.version}`
-    const hit = await cache?.match(url)
-    const res = hit ?? (await get(`${part}?v=${manifest.version}`))
-    const chunk = new Uint8Array(await res.arrayBuffer())
-    bytes.set(chunk, at)
-    at += chunk.length
-    if (!hit) await cache?.put(url, new Response(chunk)).catch(() => {})
-    post({ type: 'progress', loaded: at, total: manifest.bytes })
+  const PART = 24 * 1024 * 1024
+  const got = manifest.parts.map(() => 0)
+  let shown = 0
+  const report = () => {
+    const now = performance.now()
+    if (now - shown < 100) return
+    shown = now
+    post({ type: 'progress', loaded: got.reduce((a, b) => a + b, 0), total: manifest.bytes })
   }
-  if (at !== manifest.bytes) throw new Error('incomplete download')
+  // Parts download side by side and report every chunk, so slow connections still show movement.
+  const fetchPart = async (i: number) => {
+    const path = `${manifest.parts[i]}?v=${manifest.version}`
+    const hit = await cache?.match(base + path)
+    const reader = (hit ?? (await get(path))).body!.getReader()
+    got[i] = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes.set(value, i * PART + got[i])
+      got[i] += value.length
+      report()
+    }
+    if (got[i] !== Math.min(PART, manifest.bytes - i * PART)) throw new Error('incomplete download')
+    if (!hit) void cache?.put(base + path, new Response(bytes.slice(i * PART, i * PART + got[i]))).catch(() => {})
+  }
+  await Promise.all(manifest.parts.map((_, i) => fetchPart(i).catch(() => fetchPart(i))))
   const [tok, cfg] = await Promise.all(['tokenizer.json', 'tokenizer_config.json'].map(async (f) => (await get(`${f}?v=${manifest.version}`)).json()))
   post({ type: 'preparing' })
   ort.env.wasm.numThreads = 1
