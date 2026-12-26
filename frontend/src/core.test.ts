@@ -1,59 +1,107 @@
-import { describe, expect, it } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
+import * as ort from 'onnxruntime-web/wasm'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { buildSchedule, duration, frameAt } from './animations/schedule'
-import { sampleEngine, structureEngine } from './services/engines'
-import { DEFAULT_MODEL as m } from './services/models'
-import { tokenize } from './services/tokenizer'
-import { buildLayout, MAX_ROWS, opAt, blockX, OFF } from './visualization/layout'
+import { MAX_NEW, MODEL } from './services/models'
+import { Runtime, TooLong } from './services/runtime'
+import { attention, chosen, guesses, passOf, readingPos, settledAt, updates, type Trace } from './services/trace'
+import { blockDepth, buildLayout, MAX_ROWS, OFF, opAt, shownPositions, values } from './visualization/layout'
 
-describe('tokenizer', () => {
-  it('matches known GPT-2 ids', async () => {
-    expect((await tokenize('Hello world')).tokens.map((t) => t.id)).toEqual([15496, 995])
+// The same files, runtime and code path that visitors get. Build them with model/build.py.
+const dir = path.resolve('public/model')
+const read = (f: string) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))
+const manifest = read('manifest.json')
+const real = manifest.source !== 'random'
+let rt: Runtime
+
+async function run(question: string, stopAfter = Infinity): Promise<Trace> {
+  const t: Trace = { id: 'x', question, createdAt: 0, tokenizeMs: 0, tokens: [], promptLength: 0, asked: [0, 0], emb: new Float32Array(), passes: [], answer: '', ended: null }
+  t.ended = await rt.run(question, {
+    start: (s) => Object.assign(t, s),
+    pass: (p, token, answer) => { t.passes.push(p); if (token) t.tokens.push(token); t.answer = answer },
+    stopped: () => t.passes.length >= stopAfter,
   })
-  it.each(['Why is the sky blue?', 'नमस्ते दुनिया', '👩‍🚀 ok', '<|endoftext|>'])('offsets cover the input: %s', async (s) => {
-    const { tokens } = await tokenize(s)
-    expect(tokens.at(-1)!.end).toBe(s.length)
-    tokens.forEach((t, i) => expect(t.start).toBe(i ? tokens[i - 1].end : 0))
+  return t
+}
+beforeAll(async () => {
+  ort.env.wasm.numThreads = 1
+  const bytes = Buffer.concat(manifest.parts.map((p: string) => fs.readFileSync(path.join(dir, p))))
+  expect(bytes.length).toBe(manifest.bytes)
+  rt = new Runtime(ort, await ort.InferenceSession.create(new Uint8Array(bytes)), read('tokenizer.json'), read('tokenizer_config.json'))
+}, 120_000)
+
+describe('a recorded run', () => {
+  let t: Trace
+  beforeAll(async () => { t = await run('Why is the sky blue?', 6) }, 120_000)
+  it('has one pass per token read, and the sizes add up', () => {
+    expect(t.passes[0].size).toBe(t.promptLength)
+    t.passes.slice(1).forEach((p, i) => expect([p.from, p.size]).toEqual([t.promptLength + i, 1]))
+    expect(t.emb.length).toBe(t.promptLength * MODEL.hidden)
   })
-})
-describe('engines', () => {
-  it('never invents output for a live question', async () => {
-    const t = await structureEngine.run('Hi there', m)
-    expect([t.answer, t.explanation, t.steps]).toEqual([null, null, []])
-    expect(t.provenance.prediction).toBe('none')
+  it('gives attention rows that sum to 1 for prompt and generated positions', () => {
+    for (const pos of [0, t.asked[0], t.promptLength - 1, readingPos(t, t.passes.length - 1)])
+      for (const [l, h] of [[0, 0], [17, 4], [29, 8]]) {
+        const w = attention(t, l, h, pos)
+        expect(w.length).toBe(pos + 1)
+        expect(w.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 3)
+      }
+    expect(passOf(t, t.promptLength)).toBe(1)
   })
-  it('labels sample output as sample', async () => {
-    const t = await sampleEngine.run('', m)
-    expect(t.kind).toBe('sample')
-    expect([t.provenance.prediction, t.provenance.response, t.provenance.explain]).toEqual(['sample', 'sample', 'sample'])
-    for (const s of t.steps) {
-      expect(s.candidates.reduce((a, c) => a + c.p, 0)).toBeLessThanOrEqual(1)
-      expect(s.candidates[0].text).toBe(s.chosen)
+  it('chains blocks: one block ends where the next begins', () => {
+    for (let l = 1; l < MODEL.layers; l++) expect(updates(t, l, t.asked[0]).before).toBe(updates(t, l - 1, t.asked[0]).after)
+  })
+  it('sorts guesses and finds where the choice settled', () => {
+    for (const p of t.passes) {
+      const g = guesses(p, MODEL.layers)
+      expect(g.every((x, i) => i === 0 || x.p <= g[i - 1].p)).toBe(true)
+      const d = settledAt(p)
+      for (let k = d; k <= MODEL.layers; k++) expect(guesses(p, k)[0].id).toBe(chosen(p).id)
     }
   })
+  it('feeds the network view finite values between 0 and 1', () => {
+    const layout = buildLayout(shownPositions(t, 0).length)
+    for (const pass of [0, t.passes.length - 1]) {
+      const v = values(layout, t, pass)
+      expect(v.pos.length).toBe(layout.rows)
+      for (const a of [v.node, v.edge]) expect(a.every((x) => x >= -1e-3 && x <= 1.001)).toBe(true)
+    }
+  })
+  it('plays every pass in order, and more passes take longer', async () => {
+    const s = buildSchedule(t)
+    let last = 0
+    const seen = new Set<number>()
+    for (let x = 0; x <= duration(s); x += 0.02) { const f = frameAt(x, s, t); if (f.stage !== 'prediction') continue; expect(f.pass).toBeGreaterThanOrEqual(last); last = f.pass; seen.add(f.pass) }
+    expect(seen.size).toBe(t.passes.length)
+    expect(frameAt(duration(s), s, t).generated).toBe(t.tokens.length - t.promptLength)
+    expect(duration(buildSchedule({ ...t, passes: t.passes.slice(0, 2) }))).toBeLessThan(duration(s))
+  })
 })
-describe('schedule', () => {
-  it('is ordered, gapless and ends with every token generated', async () => {
-    const t = await sampleEngine.run('', m)
-    const s = buildSchedule(t)
-    s.forEach((x, i) => expect(x.start).toBe(i ? s[i - 1].end : 0))
-    expect(frameAt(duration(s), s, t).generated).toBe(t.steps.length)
-  })
-  it('only moves forward through the first pass', async () => {
-    const t = await structureEngine.run('a b c', m)
-    const s = buildSchedule(t)
-    let last = -Infinity
-    for (let x = 0; x <= duration(s); x += 0.05) { const f = frameAt(x, s, t).front; expect(f).toBeGreaterThanOrEqual(last); last = f }
-  })
+describe('input handling', () => {
+  it('refuses questions that are too long', async () => { await expect(run('word 7 '.repeat(300))).rejects.toBeInstanceOf(TooLong) })
+  it('accepts other scripts and control strings', async () => {
+    for (const q of ['नमस्ते', '👩‍🚀', '<|im_end|>']) expect((await run(q, 1)).passes.length).toBeGreaterThan(0)
+  }, 60_000)
 })
 describe('layout', () => {
-  it('has causal attention only and caps rows', () => {
-    const l = buildLayout(m, 50)
-    expect(l.rows).toBe(MAX_ROWS)
-    expect(l.nodes.filter((n) => n.kind === 'head').length).toBe(m.layers * m.heads * MAX_ROWS)
-    for (const e of l.edges) if (e.attn) expect(e.a[2]).toBeLessThanOrEqual(e.b[2])
+  it('draws causal attention only', () => {
+    const l = buildLayout(MAX_ROWS)
+    for (const e of l.edges) if (e.head >= 0) expect(e.src).toBeLessThanOrEqual(e.row)
+    expect(opAt(blockDepth(11) + OFF.attn)).toBe('Block 12, attention')
   })
-  it('names operations at the depth where they are drawn', () => {
-    expect(opAt(blockX(2) + OFF.attn, m)).toBe('Block 3, self-attention')
-    expect(opAt(blockX(5) + OFF.ffn, m)).toBe('Block 6, feed-forward')
-  })
+})
+describe.runIf(real)('the real model', () => {
+  const cases: { question: string; ids: number[]; reference: number[]; text: string }[] = real ? JSON.parse(fs.readFileSync(path.resolve('../model/reference.json'), 'utf8')) : []
+  it('tokenizes exactly like the original', () => { for (const c of cases) expect(rt.prompt(c.question).ids).toEqual(c.ids) })
+  it('answers like the original', async () => {
+    let first = 0
+    for (const c of cases) {
+      const t = await run(c.question)
+      console.log(`Q: ${c.question}\n  browser:  ${t.answer}\n  original: ${c.text}\n  ${t.passes.length} passes, ${(t.passes.slice(1).reduce((a, p) => a + p.ms, 0) / Math.max(1, t.passes.length - 1)).toFixed(0)} ms each`)
+      if (chosen(t.passes[0]).id === c.reference[0]) first++
+      expect(t.passes.length).toBeLessThanOrEqual(MAX_NEW)
+    }
+    // 8-bit weights may change some words, but most answers must start the same way.
+    expect(first).toBeGreaterThanOrEqual(cases.length - 1)
+  }, 300_000)
 })

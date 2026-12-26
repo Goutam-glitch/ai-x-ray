@@ -1,50 +1,37 @@
-import { useShallow } from 'zustand/react/shallow'
-import type { ModelSpec } from '../services/models'
-import type { Token } from '../services/trace'
+import { useFrameState } from '../hooks/useFrameState'
+import { percent } from '../components/Common'
 import { frameAt } from '../animations/schedule'
+import { MODEL } from '../services/models'
 import { useStore } from '../services/store'
-import { blockX, OFF, X_BLOCKS, X_EMBED, xFinalNorm, xLogits } from './layout'
+import { chosen, guesses, label } from '../services/trace'
+import { blockDepth } from './layout'
 
-/** The same operations at the same depths as the 3D view, drawn as a flat schematic. */
-export function Network2D({ model, tokens }: { model: ModelSpec; tokens: Token[] }) {
-  const { front, close, focus } = useStore(useShallow((s) => {
-    const f = s.trace ? frameAt(s.playhead, s.segments, s.trace) : null
-    return { front: Math.round((f?.front ?? -1) * 20) / 20, close: !!f?.attentionCloseUp, focus: s.focusLayer }
-  }))
-  const setFocus = useStore((s) => s.focus)
-  const box = (x: number, label: string, key: string, hot = false) => {
-    const on = hot || (!close && front >= x - 0.1 && front < x + 0.45)
-    const past = front >= x
-    return (
-      <span key={key} className={`border px-2 py-1 text-xs ${on ? 'border-signal bg-signal text-ink' : past ? 'border-edge text-text' : 'border-line text-dim'}`}>{label}</span>
-    )
-  }
+/** The run as a list: one row per block with its best guess so far. Works without WebGL. */
+export function Network2D() {
+  const { trace, block, openBlock } = useStore()
+  const { pass } = useFrameState()
+  const reached = useStore((s) => (s.trace && s.segments.length ? Math.floor((frameAt(s.playhead, s.segments, s.trace).front - blockDepth(0)) / (blockDepth(1) - blockDepth(0))) : -1))
+  const p = trace?.passes[pass]
   return (
-    <div className="h-full overflow-auto p-5 pt-16">
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        {box(0, `${tokens.length || 'No'} tokens`, 't')}{box(X_EMBED, `Embedding, ${model.hidden} numbers each`, 'e')}
-      </div>
-      <ol className="grid gap-2">
-        {Array.from({ length: model.layers }, (_, l) => {
-          const x = blockX(l)
+    <div className="h-full overflow-auto px-4 pb-4 pt-16">
+      <p className="mb-2 text-sm text-soft">{p ? 'Each block’s best guess for the next token. Click a block to look inside.' : 'Ask a question to see what each block contributes.'}</p>
+      <ol>
+        {Array.from({ length: MODEL.layers }, (_, l) => {
+          const g = p && l <= reached ? guesses(p, l + 1)[0] : null
+          const final = g && p && g.id === chosen(p).id
           return (
             <li key={l}>
-              <button onClick={() => setFocus(focus === l ? null : l)} aria-pressed={focus === l}
-                className={`flex w-full flex-wrap items-center gap-2 border p-2 text-left ${focus === l ? 'border-signal' : 'border-line hover:border-edge'}`}>
-                <span className="w-16 text-sm">Block {l + 1}</span>
-                {box(x + OFF.ln1, 'Norm', 'n1')}
-                {box(x + OFF.attn, `Attention, ${model.heads} heads`, 'a', close && (focus ?? 0) === l)}
-                {box(x + OFF.add1, 'Add', 'a1')}{box(x + OFF.ln2, 'Norm', 'n2')}
-                {box(x + OFF.ffn, `Feed-forward, ${model.ffn}`, 'f')}{box(x + OFF.add2, 'Add', 'a2')}
+              <button onClick={() => openBlock(block === l ? null : l)} aria-pressed={block === l}
+                className={`num grid w-full grid-cols-[4.5rem_minmax(0,9rem)_1fr_3rem] items-center gap-3 border-b px-2 py-1 text-left text-[13px] ${block === l ? 'border-signal bg-raised' : 'border-line hover:bg-raised'}`}>
+                <span className={l === reached ? 'text-signal' : 'text-soft'}>Block {l + 1}</span>
+                <span className={`truncate ${final ? 'text-signal' : ''}`}>{g ? label(g) : ''}</span>
+                <span className="h-1.5 bg-raised">{g && <span className={`block h-full ${final ? 'bg-signal' : 'bg-edge'}`} style={{ width: `${g.p * 100}%` }} />}</span>
+                <span className="text-right">{g ? percent(g.p) : ''}</span>
               </button>
             </li>
           )
         })}
       </ol>
-      <div className="mt-4 flex flex-wrap gap-2">
-        {box(xFinalNorm(model.layers), 'Final norm', 'fn')}{box(xLogits(model.layers), `${model.vocab.toLocaleString('en')} vocabulary scores`, 'v')}
-      </div>
-      <progress className="sr-only" aria-label="Depth reached" max={xLogits(model.layers) - X_BLOCKS} value={Math.max(0, front - X_BLOCKS)} />
     </div>
   )
 }

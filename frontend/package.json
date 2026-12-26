@@ -13,9 +13,10 @@
   "dependencies": {
     "@fontsource-variable/archivo": "^6.0.0",
     "@fontsource/commit-mono": "^6.0.0",
+    "@huggingface/tokenizers": "^0.3.0",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
-    "gpt-tokenizer": "^4.1.2",
+    "onnxruntime-web": "^1.31.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.188.0",

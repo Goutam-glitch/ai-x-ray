@@ -1,39 +1,46 @@
 # AI X-Ray
 
-See beyond the answer. An interactive 3D view of how a language model processes a question, from the first token to the final response.
+See beyond the answer. Ask a small language model a question, then open any of its 30 blocks to see what happened inside.
 
-**Status: Phase 1 of 7.** The interface, design system and 3D network are working. No language model is connected yet, so the app does not answer questions.
+**Live: https://goutam-glitch.github.io/ai-x-ray/**
 
-## What is real today
+The model, [SmolLM2-135M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) by Hugging Face (Apache 2.0), runs in your browser. There is no server, account or API key.
 
-Every stage in the app carries a label saying where its data comes from.
+## What you see is recorded
 
-| Label | Meaning | Stages |
-| --- | --- | --- |
-| Measured | Computed on your device for your input | Input, tokenization (GPT-2's real BPE tokenizer) |
-| Simulation | Real architecture, illustrative motion | Embeddings, transformer blocks, attention |
-| Needs model | Left empty until weights are added | Next token, response, explanation |
-| Sample | Hand-written demo data, only in the sample run | Next token, response, explanation |
+Every number and every attention line comes from the run that produced your answer. Only the playback speed is changed. For each pass the app records:
 
-## Run it
+- attention weights for all 30 blocks and 9 heads
+- how much each block changed each token's vector
+- feed-forward activity, averaged into 8 groups per block
+- each block's best guess for the next token
+- the real output probabilities and timing
 
-Needs Node.js 22 or newer.
+The number of blocks never changes, because every question goes through all of them. The tokens, attention, guesses and number of passes do.
+
+## Limits
+
+- The first question downloads about 136 MB, then the browser caches it. Phones with little memory may fail.
+- 135M parameters is tiny. Expect wrong facts and weak arithmetic.
+- Answers stop at 64 tokens.
+- Early guesses are read by applying the output layer early (the "logit lens"). They are a useful view, not the model's reasoning.
+
+## Run it locally
+
+Needs Node.js 22 and Python 3.12.
 
 ```bash
+pip install -r model/requirements.txt
+python model/build.py --out frontend/public/model
 cd frontend
 npm install
 npm run dev
 ```
 
-`npm test` runs the tests. `npm run build` writes a static site to `frontend/dist`.
-
-## Deploy for free
-
-1. In the GitHub repository, open Settings, then Pages, and set Source to **GitHub Actions**.
-2. Push to `main`. The workflow tests, builds and publishes the site.
+To work on the interface offline, add `--random` to the build command. It makes a same-sized model with random weights that writes nonsense.
 
 ## Privacy and secrets
 
-The app has no backend, API keys or analytics. Questions are processed in the browser, and the recent list stays in local storage. `.gitignore` blocks `.env` files, key files and model weights.
+Questions never leave the browser. The repository holds no keys or passwords, and `.gitignore` blocks `.env` files and model weights.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, hosting limits and roadmap.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.

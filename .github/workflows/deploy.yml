@@ -10,14 +10,31 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults: { run: { working-directory: frontend } }
     steps:
       - uses: actions/checkout@v4
+      # The model is built and checked against the original once, then reused until build.py changes.
+      - id: model
+        uses: actions/cache@v4
+        with:
+          path: |
+            frontend/public/model
+            model/reference.json
+          key: model-${{ hashFiles('model/build.py', 'model/requirements.txt') }}
+      - if: steps.model.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - if: steps.model.outputs.cache-hit != 'true'
+        run: |
+          pip install -q -r model/requirements.txt
+          python model/build.py --out frontend/public/model
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
       - run: npm ci
+        working-directory: frontend
       - run: npm test
+        working-directory: frontend
       - run: npm run build
+        working-directory: frontend
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main'
         with: { path: frontend/dist }

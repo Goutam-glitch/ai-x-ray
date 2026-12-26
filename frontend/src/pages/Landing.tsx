@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { Boundary, Brand } from '../components/Common'
-import { DEFAULT_MODEL as m } from '../services/models'
+import { MODEL as m } from '../services/models'
 import { hasWebGL } from '../visualization/webgl'
 const HeroScene = lazy(() => import('../visualization/NetworkScene').then((x) => ({ default: x.HeroScene })))
 
@@ -17,11 +17,11 @@ export default function Landing() {
           </div>
         </div>
         <div className="relative min-h-[18rem] flex-1">
-          <div className="absolute inset-0">{hasWebGL() && <Boundary fallback={null}><Suspense fallback={null}><HeroScene model={m} /></Suspense></Boundary>}</div>
+          <div className="absolute inset-0">{hasWebGL() && <Boundary fallback={null}><Suspense fallback={null}><HeroScene /></Suspense></Boundary>}</div>
         </div>
       </main>
       <footer className="relative z-10 border-t border-line px-5 py-3 text-sm text-soft sm:px-10">
-        Drawn to the architecture of {m.name}: {m.layers} blocks, {m.heads} heads each, {m.params} parameters. The motion is a simulation.
+        Runs {m.name} in your browser: {m.layers} blocks, {m.heads} heads each, {m.params} parameters. No server and no account.
       </footer>
     </div>
   )

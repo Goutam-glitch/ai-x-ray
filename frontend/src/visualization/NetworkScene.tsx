@@ -2,98 +2,112 @@ import { useEffect, useMemo, useRef } from 'react'
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
-import type { ModelSpec } from '../services/models'
-import type { Token } from '../services/trace'
+import { useShallow } from 'zustand/react/shallow'
 import { frameAt } from '../animations/schedule'
+import { MODEL } from '../services/models'
 import { useStore } from '../services/store'
-import { BLOCK, blockX, buildLayout, rowZ, X_EMBED, X_TOKEN, xLogits, type Layout, type NetNode } from './layout'
+import { label as tokenLabel, type Trace } from '../services/trace'
+import { BLOCK, blockDepth, buildLayout, D_EMBED, D_END, PER_TIER, place, rowZ, shownPositions, tierOf, TIER, values, type Layout } from './layout'
 
-/** All animation happens on the GPU from these few uniforms. No buffers change per frame. */
+/** Playback runs on the GPU from these uniforms. Recorded values are uploaded once per pass. */
 const makeUniforms = () => ({
-  uFront: { value: -1 }, uLast: { value: 0 }, uRows: { value: 1 }, uFocus: { value: -2 },
-  uClose: { value: 0 }, uCloseLayer: { value: 0 }, uRow: { value: -1 }, uPick: { value: -1 },
+  uFront: { value: -1 }, uLast: { value: 0 }, uRows: { value: 1 }, uBlock: { value: -9 },
+  uHead: { value: -1 }, uRow: { value: -1 }, uPick: { value: -1 }, uAttn: { value: 0 },
 })
 type U = ReturnType<typeof makeUniforms>
 
-const GLOW = /* glsl */ `
-  uniform float uFront, uLast, uRows, uFocus;
+const COMMON = /* glsl */ `
+  uniform float uFront, uLast, uRows, uBlock;
   float glow(float depth, float row) {
     if (uLast > .5 && row < uRows - 1.5) return 0.;
     float d = uFront - depth;
-    return d < 0. ? exp(-d * d * 30.) : exp(-d * d * 1.6);
+    return d < 0. ? exp(-d * d * 30.) : exp(-d * d * 1.2);
   }
   float passed(float depth) { return step(depth, uFront); }
-  float dim(float layer) { return (uFocus < -1.5 || abs(layer - uFocus) < .5) ? 1. : .22; }
+  float dim(float layer) { return (uBlock < -1.5 || abs(layer - uBlock) < .5) ? 1. : .18; }
 `
 const nodeVert = /* glsl */ `
-  attribute vec4 aData; // depth, row, layer, id
-  varying vec3 vN; varying vec4 vData;
+  attribute vec4 aData; attribute float aValue;
+  varying vec3 vN; varying vec4 vData; varying float vValue;
   void main() {
-    vData = aData; vN = normalize(mat3(modelMatrix) * normal);
+    vData = aData; vValue = aValue; vN = normalize(mat3(modelMatrix) * normal);
     gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.);
   }`
 const nodeFrag = /* glsl */ `
-  varying vec3 vN; varying vec4 vData; uniform float uPick;
-  ${GLOW}
+  varying vec3 vN; varying vec4 vData; varying float vValue; uniform float uPick;
+  ${COMMON}
   void main() {
-    float light = .55 + .45 * max(0., dot(vN, normalize(vec3(.3, .9, .5))));
-    float g = glow(vData.x, vData.y);
-    vec3 c = mix(vec3(.20, .23, .25), vec3(.55, .61, .65), passed(vData.x));
-    c = mix(c, vec3(.22, .74, .94), g);
+    float light = .6 + .4 * max(0., dot(vN, normalize(vec3(.3, .9, .5))));
+    vec3 c = mix(vec3(.14, .16, .18), mix(vec3(.2, .23, .25), vec3(.86, .9, .92), vValue), passed(vData.x));
+    c = mix(c, vec3(.22, .74, .94), glow(vData.x, vData.y) * .85);
     c *= light * dim(vData.z);
     if (abs(vData.w - uPick) < .5) c = vec3(1.);
     gl_FragColor = vec4(c, 1.);
     #include <colorspace_fragment>
   }`
 const lineVert = /* glsl */ `
-  attribute vec3 aInfo; // layer, row, isAttention
-  varying float vDepth; varying vec3 vInfo;
-  void main() { vDepth = position.x; vInfo = aInfo; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`
+  attribute vec4 aInfo; attribute float aValue; // aInfo: layer, row, head (-1 for wiring), depth
+  varying vec4 vInfo; varying float vValue;
+  void main() { vInfo = aInfo; vValue = aValue; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`
 const lineFrag = /* glsl */ `
-  varying float vDepth; varying vec3 vInfo; uniform float uClose, uCloseLayer, uRow;
-  ${GLOW}
+  varying vec4 vInfo; varying float vValue; uniform float uHead, uRow, uAttn;
+  ${COMMON}
   void main() {
-    float g = glow(vDepth, vInfo.y);
-    float base = vInfo.z > .5 ? .035 : .085;
-    float a = base * (1. + passed(vDepth)) + g * (vInfo.z > .5 ? .30 : .55);
-    if (uClose > .5) a = (vInfo.z > .5 && abs(vInfo.x - uCloseLayer) < .5 && (uRow < 0. || abs(vInfo.y - uRow) < .5)) ? (uRow < 0. ? .22 : .7) : a * .5;
-    vec3 c = mix(vec3(.55, .62, .67), vec3(.22, .74, .94), max(g, uClose * step(.1, a)));
+    float g = glow(vInfo.w, vInfo.y), p = passed(vInfo.w);
+    bool attn = vInfo.z > -.5;
+    vec3 c = vec3(.5, .57, .62);
+    float a;
+    if (attn) {
+      float w = sqrt(vValue);
+      a = .012 + p * w * .3 + g * w * .7;
+      c = mix(c, vec3(.22, .74, .94), max(g, .6 * w));
+      bool open = abs(vInfo.x - uBlock) < .5;
+      if (open || uAttn > .5) {
+        bool on = (uHead < 0. || abs(vInfo.z - uHead) < .5) && (uRow < 0. || abs(vInfo.y - uRow) < .5);
+        a = on ? w * (open ? .95 : .5) : .01;
+        c = vec3(.22, .74, .94);
+      }
+    } else {
+      a = .06 + p * .1 + g * .5;
+      c = mix(c, vec3(.22, .74, .94), g);
+    }
     gl_FragColor = vec4(c, a * dim(vInfo.x));
     #include <colorspace_fragment>
   }`
 
-function Net({ layout, uniforms, interactive }: { layout: Layout; uniforms: U; interactive: boolean }) {
+function Net({ layout, uniforms, trace, pass, interactive }: { layout: Layout; uniforms: U; trace: Trace | null; pass: number; interactive: boolean }) {
   const mesh = useRef<THREE.InstancedMesh>(null)
   const { invalidate, gl } = useThree()
-  const select = useStore((s) => s.select)
 
   const box = useMemo(() => {
     const g = new THREE.BoxGeometry(1, 1, 1)
     const d = new Float32Array(layout.nodes.length * 4)
-    layout.nodes.forEach((n, i) => d.set([n.x, n.row, n.layer, i], i * 4))
+    layout.nodes.forEach((n, i) => d.set([n.depth, n.row, n.layer, i], i * 4))
     g.setAttribute('aData', new THREE.InstancedBufferAttribute(d, 4))
+    g.setAttribute('aValue', new THREE.InstancedBufferAttribute(new Float32Array(layout.nodes.length).fill(0.5), 1))
     return g
   }, [layout])
   const lines = useMemo(() => {
+    const n = layout.edges.length
     const g = new THREE.BufferGeometry()
-    const p = new Float32Array(layout.edges.length * 6)
-    const info = new Float32Array(layout.edges.length * 6)
+    const p = new Float32Array(n * 6)
+    const info = new Float32Array(n * 8)
     layout.edges.forEach((e, i) => {
       p.set([...e.a, ...e.b], i * 6)
-      const v = [e.layer, e.row, e.attn ? 1 : 0]
-      info.set([...v, ...v], i * 6)
+      info.set([e.layer, e.row, e.head, e.da, e.layer, e.row, e.head, e.db], i * 8)
     })
     g.setAttribute('position', new THREE.BufferAttribute(p, 3))
-    g.setAttribute('aInfo', new THREE.BufferAttribute(info, 3))
+    g.setAttribute('aInfo', new THREE.BufferAttribute(info, 4))
+    g.setAttribute('aValue', new THREE.BufferAttribute(new Float32Array(n * 2).fill(0.1), 1))
     return g
   }, [layout])
   const mats = useMemo(() => ({
     node: new THREE.ShaderMaterial({ vertexShader: nodeVert, fragmentShader: nodeFrag, uniforms }),
     line: new THREE.ShaderMaterial({ vertexShader: lineVert, fragmentShader: lineFrag, uniforms, transparent: true, depthWrite: false }),
   }), [uniforms])
-
   useEffect(() => () => { box.dispose(); lines.dispose() }, [box, lines])
   useEffect(() => () => { mats.node.dispose(); mats.line.dispose() }, [mats])
+
   useEffect(() => {
     const m = new THREE.Matrix4()
     layout.nodes.forEach((n, i) => mesh.current!.setMatrixAt(i, m.makeScale(n.size, n.size, n.size).setPosition(n.x, n.y, n.z)))
@@ -102,55 +116,59 @@ function Net({ layout, uniforms, interactive }: { layout: Layout; uniforms: U; i
     invalidate()
   }, [layout, invalidate])
 
-  const picked = useRef<NetNode | null>(null)
+  // Passes only ever get appended, so (run, pass) identifies the values.
+  const run = trace?.id
+  useEffect(() => {
+    if (!trace?.passes[pass]) return
+    const v = values(layout, trace, pass)
+    const node = box.getAttribute('aValue') as THREE.BufferAttribute
+    ;(node.array as Float32Array).set(v.node)
+    node.needsUpdate = true
+    const line = lines.getAttribute('aValue') as THREE.BufferAttribute
+    v.edge.forEach((w, i) => { line.array[i * 2] = w; line.array[i * 2 + 1] = w })
+    line.needsUpdate = true
+    invalidate()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout, box, lines, run, pass, invalidate, !!trace?.passes[pass]])
+
   const hover = (e: ThreeEvent<PointerEvent>) => {
     e.stopPropagation()
     uniforms.uPick.value = e.instanceId ?? -1
     gl.domElement.style.cursor = 'pointer'
     invalidate()
   }
-  const leave = () => {
-    uniforms.uPick.value = picked.current ? layout.nodes.indexOf(picked.current) : -1
-    gl.domElement.style.cursor = ''
-    invalidate()
+  const leave = () => { uniforms.uPick.value = -1; gl.domElement.style.cursor = ''; invalidate() }
+  const click = (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation()
+    if (e.delta > 5 || e.instanceId === undefined) return
+    const n = layout.nodes[e.instanceId]
+    const s = useStore.getState()
+    if (n.layer >= 0 && n.layer < MODEL.layers) s.openBlock(n.layer, n.kind === 'head' ? n.unit : null, trace?.passes[pass] ? shownPositions(trace, pass)[n.row] : null)
+    else s.goTo(n.kind === 'token' ? 'tokens' : n.kind === 'embedding' ? 'embeddings' : 'prediction')
   }
-  useEffect(() => {
-    if (!interactive) return
-    return useStore.subscribe((s) => {
-      if (s.selected === picked.current) return
-      picked.current = s.selected
-      uniforms.uPick.value = s.selected ? layout.nodes.indexOf(s.selected) : -1
-    })
-  }, [interactive, layout, uniforms])
-
   return (
     <>
       <lineSegments geometry={lines} material={mats.line} />
-      <instancedMesh
-        key={layout.nodes.length} ref={mesh} args={[box, mats.node, layout.nodes.length]}
-        {...(interactive ? {
-          onPointerMove: hover, onPointerOut: leave,
-          onClick: (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); if (e.delta < 5 && e.instanceId !== undefined) select(layout.nodes[e.instanceId]) },
-        } : {})}
-      />
+      <instancedMesh key={layout.nodes.length} ref={mesh} args={[box, mats.node, layout.nodes.length]}
+        {...(interactive ? { onPointerMove: hover, onPointerOut: leave, onClick: click } : {})} />
     </>
   )
 }
 
-/** Copies the playhead into the uniforms and asks for a frame only when the store changes. */
+/** Copies playback state into the uniforms and asks for a frame only when the store changes. */
 function Playback({ uniforms, rows }: { uniforms: U; rows: number }) {
   const invalidate = useThree((s) => s.invalidate)
   useEffect(() => {
     const sync = () => {
       const s = useStore.getState()
-      const f = s.trace ? frameAt(s.playhead, s.segments, s.trace) : null
+      const f = s.trace && s.segments.length ? frameAt(s.playhead, s.segments, s.trace) : null
       uniforms.uFront.value = f?.front ?? -1
-      uniforms.uLast.value = f?.lastRowOnly ? 1 : 0
+      uniforms.uLast.value = f?.stage === 'prediction' && f.pass > 0 ? 1 : 0
       uniforms.uRows.value = rows
-      uniforms.uFocus.value = s.focusLayer ?? -2
-      uniforms.uClose.value = f?.attentionCloseUp ? 1 : 0
-      uniforms.uCloseLayer.value = s.focusLayer ?? 0
-      uniforms.uRow.value = s.selected?.row ?? s.attentionRow ?? -1
+      uniforms.uBlock.value = s.block ?? -9
+      uniforms.uHead.value = s.head ?? -1
+      uniforms.uAttn.value = f?.stage === 'attention' ? 1 : 0
+      uniforms.uRow.value = s.trace && f && s.pos !== null ? shownPositions(s.trace, f.pass).indexOf(s.pos) : -1
       invalidate()
     }
     sync()
@@ -159,22 +177,25 @@ function Playback({ uniforms, rows }: { uniforms: U; rows: number }) {
   return null
 }
 
-function CameraRig({ layers }: { layers: number }) {
-  const focus = useStore((s) => s.focusLayer)
+const TIERS = Math.ceil(MODEL.layers / PER_TIER)
+const CENTER: [number, number] = [(PER_TIER * BLOCK - 3) / 2, (-(TIERS - 1) * TIER) / 2]
+
+function CameraRig() {
+  const block = useStore((s) => s.block)
   const { camera, size, invalidate } = useThree()
   const controls = useRef<any>(null)
   const goal = useRef<{ p: THREE.Vector3; t: THREE.Vector3 } | null>(null)
   const aspect = size.width / size.height
   useEffect(() => {
-    const whole = focus === null
-    const x = whole ? xLogits(layers) / 2 - 0.6 : blockX(focus) + BLOCK / 2
-    const width = whole ? xLogits(layers) + 5.5 : 8
-    const dist = Math.max(width / 2 / (Math.tan((35 * Math.PI) / 360) * aspect), whole ? 13 : 11.5)
-    const dir = new THREE.Vector3(-0.3, 0.72, 1).normalize()
-    const t = new THREE.Vector3(x, 0, 0)
-    goal.current = { t, p: t.clone().addScaledVector(dir, dist) }
+    const whole = block === null
+    const [bx, by] = whole ? CENTER : place(blockDepth(block) + 0.85, block)
+    const tan = 2 * Math.tan((35 * Math.PI) / 360)
+    const [w, h] = whole ? [PER_TIER * BLOCK + 8.5, TIERS * TIER + 1.6] : [5.4, 4.2]
+    const dist = Math.max(w / (tan * aspect), h / tan) + 2
+    const t = new THREE.Vector3(bx, by, 0)
+    goal.current = { t, p: t.clone().addScaledVector(new THREE.Vector3(-0.3, 0.42, 1).normalize(), dist) }
     invalidate()
-  }, [focus, layers, aspect, invalidate])
+  }, [block, aspect, invalidate])
   useFrame((_, dt) => {
     const g = goal.current
     if (!g || !controls.current) return
@@ -185,11 +206,11 @@ function CameraRig({ layers }: { layers: number }) {
     if (camera.position.distanceTo(g.p) < 0.02) goal.current = null
     else invalidate()
   })
-  return <OrbitControls ref={controls} makeDefault enableDamping minDistance={3} maxDistance={70} onStart={() => { goal.current = null }} />
+  return <OrbitControls ref={controls} makeDefault enableDamping minDistance={3} maxDistance={90} onStart={() => { goal.current = null }} />
 }
 
 /** Text drawn to a sprite: constant size on screen, no font download, no DOM nodes over the canvas. */
-function Label({ at, text, color, align }: { at: [number, number, number]; text: string; color: string; align: 0.5 | 1 }) {
+function Label({ at, text, color, align, onClick }: { at: [number, number, number]; text: string; color: string; align: 0.5 | 1; onClick?: () => void }) {
   const height = useThree((s) => s.size.height)
   const { map, w } = useMemo(() => {
     const c = document.createElement('canvas')
@@ -212,68 +233,73 @@ function Label({ at, text, color, align }: { at: [number, number, number]; text:
   // World height at distance 1 divided by pixels: keeps text at half its canvas size (11px).
   const px = (2 * Math.tan((35 * Math.PI) / 360)) / height / 2
   return (
-    <sprite position={at} center={[align, 0.5] as unknown as THREE.Vector2} scale={[w * px, 28 * px, 1]} raycast={() => null} renderOrder={2}>
+    <sprite position={at} center={[align, 0.5] as unknown as THREE.Vector2} scale={[w * px, 28 * px, 1]} renderOrder={2}
+      {...(onClick ? { onClick: (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); onClick() } } : { raycast: () => null })}>
       <spriteMaterial map={map} sizeAttenuation={false} depthTest={false} transparent />
     </sprite>
   )
 }
 
-function Labels({ model, tokens, rows }: { model: ModelSpec; tokens: Token[]; rows: number }) {
-  const focus = useStore((s) => s.focusLayer)
+function Labels({ trace, pass, rows }: { trace: Trace | null; pass: number; rows: number }) {
+  const [block, openBlock] = useStore(useShallow((s) => [s.block, s.openBlock]))
   const narrow = useThree((s) => s.size.width < 620)
   const back = rowZ(0, rows)
-  const short = narrow && focus === null
-  const SOFT = '#a9b3ba'
+  const pos = trace?.passes[pass] ? shownPositions(trace, pass) : []
+  const at = block === null ? [-2.6, 0] : [place(blockDepth(block), block)[0] - 0.2, place(0, block)[1]]
   return (
     <>
-      {!short && tokens.slice(0, rows).map((t, i) => (
-        <Label key={`t${i}`} at={[X_TOKEN - 0.4, 0, rowZ(i, rows)]} align={1} color="#e9edef" text={t.text.trim().slice(0, 12) || '·'} />
+      {!(narrow && block === null) && pos.map((p, i) => (
+        <Label key={`t${i}`} at={[at[0], at[1] + (block === null ? ((rows - 1) / 2 - i) * 0.24 : 0), rowZ(i, rows)]} align={1} color="#e9edef" text={tokenLabel(trace!.tokens[p]).replace(/^·/, '').slice(0, 12)} />
       ))}
-      {!short && <Label at={[X_EMBED, 1.5, back]} align={0.5} color={SOFT} text="Embed" />}
-      {Array.from({ length: model.layers }, (_, l) => (
-        <Label key={l} at={[blockX(l) + BLOCK / 2, 1.7, back]} align={0.5} color={focus === l ? '#38bdf0' : SOFT} text={short ? `${l + 1}` : `Block ${l + 1}`} />
+      {block === null && !narrow && <Label at={[place(D_EMBED, -1)[0], 1.35, back]} align={0.5} color="#a9b3ba" text="Embed" />}
+      {Array.from({ length: MODEL.layers }, (_, l) => (block === null || Math.abs(l - block) < 2) && (
+        <Label key={l} at={[place(blockDepth(l) + 0.9, l)[0], -tierOf(l) * TIER + 1.35, back]} align={0.5} color={block === l ? '#38bdf0' : '#a9b3ba'}
+          text={block === null ? `${l + 1}` : `Block ${l + 1}`} onClick={() => openBlock(l)} />
       ))}
-      {!short && <Label at={[xLogits(model.layers), 1.7, rowZ(rows - 1, rows)]} align={0.5} color={SOFT} text="Vocabulary" />}
+      {block === null && !narrow && <Label at={[place(D_END, MODEL.layers)[0] + 0.3, -(TIERS - 1) * TIER + 1.35, rowZ(rows - 1, rows)]} align={0.5} color="#a9b3ba" text="Output" />}
     </>
   )
 }
 
-export function NetworkScene({ model, tokens }: { model: ModelSpec; tokens: Token[] }) {
-  const layout = useMemo(() => buildLayout(model, tokens.length || 6), [model, tokens.length])
+export function NetworkScene() {
+  const trace = useStore((s) => s.trace)
+  const pass = useStore((s) => (s.trace && s.segments.length ? frameAt(s.playhead, s.segments, s.trace).pass : 0))
+  const rows = trace?.passes.length ? shownPositions(trace, 0).length : 5
+  const layout = useMemo(() => buildLayout(rows), [rows])
   const uniforms = useMemo(makeUniforms, [])
   return (
-    <Canvas frameloop="demand" dpr={[1, 1.75]} camera={{ fov: 35, position: [0, 14, 40], near: 0.1, far: 200 }} aria-label="3D view of the network. Use the 2D view for a keyboard-friendly version.">
-      <Playback uniforms={uniforms} rows={layout.rows} />
-      <CameraRig layers={model.layers} />
-      <Net layout={layout} uniforms={uniforms} interactive />
-      <Labels model={model} tokens={tokens} rows={layout.rows} />
+    <Canvas frameloop="demand" dpr={[1, 1.75]} camera={{ fov: 35, position: [0, 14, 50], near: 0.1, far: 250 }} aria-label="3D view of the network. The 2D view works with a keyboard.">
+      <Playback uniforms={uniforms} rows={rows} />
+      <CameraRig />
+      <Net layout={layout} uniforms={uniforms} trace={trace} pass={pass} interactive />
+      <Labels trace={trace} pass={pass} rows={rows} />
     </Canvas>
   )
 }
 
-function HeroMotion({ uniforms, xEnd, still }: { uniforms: U; xEnd: number; still: boolean }) {
+function HeroMotion({ uniforms, still }: { uniforms: U; still: boolean }) {
   const { camera, size } = useThree()
   const t = useRef(0)
   useFrame((_, dt) => {
     if (!still) t.current += Math.min(dt, 0.05)
-    uniforms.uFront.value = still ? xEnd * 0.45 : ((t.current * 2.2) % (xEnd + 5)) - 1
-    const a = -0.5 + Math.sin(t.current * 0.12) * 0.16
+    uniforms.uFront.value = still ? D_END * 0.5 : ((t.current * 6) % (D_END + 8)) - 1
     const wide = size.width / size.height
-    const d = wide > 1.6 ? 14.5 : 42 / wide
-    camera.position.set(xEnd / 2 + Math.sin(a) * d, d * 0.3, Math.cos(a) * d)
-    camera.lookAt(xEnd / 2 - (wide > 1.6 ? 1.5 : 0), 0, 0)
+    const a = -0.42 + Math.sin(t.current * 0.12) * 0.14
+    const d = wide > 1.6 ? 19 : 40 / wide
+    camera.position.set(CENTER[0] + Math.sin(a) * d, CENTER[1] + d * 0.3, Math.cos(a) * d)
+    camera.lookAt(CENTER[0] - (wide > 1.6 ? 5 : 0), CENTER[1] + (wide > 1.6 ? 0.8 : 0), 0)
   })
   return null
 }
 
-export function HeroScene({ model }: { model: ModelSpec }) {
-  const layout = useMemo(() => buildLayout(model, 8), [model])
+export function HeroScene() {
+  const layout = useMemo(() => buildLayout(6), [])
   const uniforms = useMemo(makeUniforms, [])
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches
   return (
-    <Canvas frameloop={still ? 'demand' : 'always'} dpr={[1, 1.5]} camera={{ fov: 35 }} aria-hidden="true">
-      <HeroMotion uniforms={uniforms} xEnd={layout.xEnd} still={still} />
-      <Net layout={layout} uniforms={uniforms} interactive={false} />
+    <Canvas frameloop={still ? 'demand' : 'always'} dpr={[1, 1.5]} camera={{ fov: 35, far: 250 }} aria-hidden="true">
+      <HeroMotion uniforms={uniforms} still={still} />
+      <Net layout={layout} uniforms={uniforms} trace={null} pass={0} interactive={false} />
     </Canvas>
   )
 }
