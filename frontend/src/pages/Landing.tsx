@@ -21,7 +21,7 @@ export default function Landing() {
         </div>
       </main>
       <footer className="relative z-10 border-t border-line px-5 py-3 text-sm text-soft sm:px-10">
-        Runs {m.name} in your browser: {m.layers} blocks, {m.heads} heads each, {m.params} parameters. No server and no account.
+        Runs {m.name} in your browser: {m.layers} blocks, {m.heads} heads each, {m.params} parameters. Free, with no account.
       </footer>
     </div>
   )

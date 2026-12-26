@@ -15,7 +15,7 @@ export interface Frame {
 }
 const END = D_END + 0.4
 const BLOCKS_END = blockDepth(MODEL.layers)
-export const passSeconds = (n: number) => Math.min(1.1, Math.max(0.4, 26 / n))
+export const passSeconds = (n: number) => Math.min(1.1, Math.max(0.25, 26 / n))
 
 /** One segment per stage. The timeline gets longer as the model makes more passes. */
 export function buildSchedule(t: Trace): Segment[] {

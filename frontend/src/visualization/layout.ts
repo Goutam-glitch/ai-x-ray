@@ -1,5 +1,5 @@
 import { FFN_GROUPS, MODEL } from '../services/models'
-import { attention, guesses, passOf, readingPos, type Trace } from '../services/trace'
+import { attention, guesses, passOf, readingPos, updates, type Trace } from '../services/trace'
 
 /**
  * Geometry for the 3D view.
@@ -15,7 +15,7 @@ export interface Layout { nodes: NetNode[]; edges: Edge[]; rows: number }
 const L = MODEL.layers
 const H = MODEL.heads
 export const MAX_ROWS = 8
-export const PER_TIER = 10
+export const PER_TIER = Math.ceil(MODEL.layers / 3)
 export const BLOCK = 1.9
 export const TIER = 4.3
 export const EMBED_UNITS = 12
@@ -37,7 +37,8 @@ export function place(depth: number, layer: number): [number, number] {
 export function buildLayout(rows: number): Layout {
   const nodes: NetNode[] = []
   const edges: Edge[] = []
-  const col = (n: number, i: number, step: number) => (i - (n - 1) / 2) * step
+  // Columns keep the same height whatever the number of units.
+  const col = (n: number, i: number, step: number) => (i - (n - 1) / 2) * Math.min(step, 1.7 / n)
   const add = (kind: NodeKind, layer: number, row: number, unit: number, depth: number, dy: number, size: number) => {
     const [x, y] = place(depth, layer)
     nodes.push({ kind, layer, row, unit, depth, x, y: y + dy, z: rowZ(row, rows), size })
@@ -83,7 +84,7 @@ export function buildLayout(rows: number): Layout {
   }
   // Only the newest position chooses the next token.
   for (let u = 0; u < 5; u++) {
-    const y = col(5, u, 0.32)
+    const y = (2 - u) * 0.32
     add('logit', L, rows - 1, u, D_END, y, 0.16)
     link(L, rows - 1, blockDepth(L), 0, D_END, y)
   }
@@ -113,6 +114,11 @@ export function values(layout: Layout, t: Trace, pass: number) {
     if (n.kind === 'head') return 1 - rows[n.row][n.layer * H + n.unit][0]
     if (n.kind === 'ffn') return ffn(n.layer, n.row, n.unit) / ffnMax[n.layer]
     if (n.kind === 'logit') return Math.sqrt(out[n.unit].p)
+    if (n.kind === 'norm' && n.layer < L) {
+      // The two residual points grow with how much this block changed the token.
+      const u = updates(t, n.layer, pos[n.row])
+      return Math.min(1, (n.unit === 0 ? u.attn : u.ffn) / u.before)
+    }
     return 0.5
   })
   return { node, edge, pos }

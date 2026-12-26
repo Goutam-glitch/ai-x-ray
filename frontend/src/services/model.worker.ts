@@ -2,8 +2,9 @@ import * as ort from 'onnxruntime-web/wasm'
 import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url'
 import { Runtime, TooLong, type Started } from './runtime'
 import type { Pass, Token } from './trace'
+import type { Source } from './wiki'
 
-export type ToWorker = { type: 'run'; question: string; base: string } | { type: 'stop' }
+export type ToWorker = { type: 'run'; question: string; base: string; source: Source | null; limit: number } | { type: 'stop' }
 export type FromWorker =
   | { type: 'progress'; loaded: number; total: number }
   | { type: 'preparing' }
@@ -71,7 +72,7 @@ self.onmessage = async ({ data }: MessageEvent<ToWorker>) => {
       pass: (pass, token, answer) => post({ type: 'pass', pass, token, answer }, [pass.attn.buffer as ArrayBuffer]),
       // Yielding lets a stop message arrive between tokens.
       stopped: () => new Promise((r) => setTimeout(() => r(stop), 0)),
-    })
+    }, data.source, data.limit)
     post({ type: 'end', reason })
   } catch (e) { console.error(e); post({ type: 'error', reason: e instanceof TooLong ? 'long' : 'run' }) }
 }

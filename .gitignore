@@ -16,4 +16,4 @@ __pycache__/
 .DS_Store
 # built by model/build.py during deployment
 frontend/public/model/
-model/reference.json
+model/reference-*.json

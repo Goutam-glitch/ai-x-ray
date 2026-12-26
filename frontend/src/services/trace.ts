@@ -1,4 +1,5 @@
 import { MODEL, TOP } from './models'
+import type { Source } from './wiki'
 
 export type StageId = 'input' | 'tokens' | 'embeddings' | 'transformer' | 'attention' | 'prediction' | 'response' | 'explain'
 export const STAGES: { id: StageId; n: string; name: string }[] = [
@@ -32,6 +33,8 @@ export interface Pass {
   lensId: Int32Array
   lensP: Float32Array
   lensText: string[]
+  /** Which guess was used. Above 0 when better-ranked ones would have repeated an earlier phrase. */
+  choice: number
 }
 export interface Trace {
   id: string
@@ -49,6 +52,9 @@ export interface Trace {
   answer: string
   /** null while generating */
   ended: 'complete' | 'limit' | 'stopped' | null
+  source: Source | null
+  /** True for the ready-made run that ships with the site. */
+  example?: boolean
 }
 
 const L = MODEL.layers
@@ -69,10 +75,11 @@ export interface Guess { id: number; text: string; p: number }
 export function guesses(p: Pass, depth: number): Guess[] {
   return Array.from({ length: TOP }, (_, i) => ({ id: p.lensId[depth * TOP + i], text: p.lensText[depth * TOP + i], p: p.lensP[depth * TOP + i] }))
 }
-export const chosen = (p: Pass) => guesses(p, L)[0]
+export const chosen = (p: Pass) => guesses(p, L)[p.choice]
 /** First block after which the final choice stays the top guess. */
 export function settledAt(p: Pass): number {
   const id = chosen(p).id
+  if (p.choice > 0) return L
   let d = L
   while (d > 0 && p.lensId[(d - 1) * TOP] === id) d--
   return d

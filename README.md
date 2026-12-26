@@ -1,16 +1,18 @@
 # AI X-Ray
 
-See beyond the answer. Ask a small language model a question, then open any of its 30 blocks to see what happened inside.
+See beyond the answer. Ask a small language model a question, then open any of its blocks to see what happened inside.
 
 **Live: https://goutam-glitch.github.io/ai-x-ray/**
 
-The model, [SmolLM2-135M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) by Hugging Face (Apache 2.0), runs in your browser. There is no server, account or API key.
+The model runs in your browser. There is no server, account or API key. Choose [SmolLM2 135M](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) or the larger [360M](https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct), both by Hugging Face (Apache 2.0).
+
+A recorded example and a short tour work before anything large is downloaded.
 
 ## What you see is recorded
 
 Every number and every attention line comes from the run that produced your answer. Only the playback speed is changed. For each pass the app records:
 
-- attention weights for all 30 blocks and 9 heads
+- attention weights for every block and head
 - how much each block changed each token's vector
 - feed-forward activity, averaged into 8 groups per block
 - each block's best guess for the next token
@@ -20,9 +22,10 @@ The number of blocks never changes, because every question goes through all of t
 
 ## Limits
 
-- The first question downloads about 136 MB, then the browser caches it. Phones with little memory may fail.
-- 135M parameters is tiny. Expect wrong facts and weak arithmetic.
-- Answers stop at 64 tokens.
+- The first question downloads 136 MB (or 364 MB for the larger model), then the browser caches it. Light mode turns on by itself for phones and low-memory machines, but some may still fail.
+- These models are tiny. Expect wrong facts and weak arithmetic.
+- Answers stop at 150 tokens, or 60 in light mode.
+- Wikipedia lookup takes the first search result, which can be the wrong article, and a small model can misread it.
 - Early guesses are read by applying the output layer early (the "logit lens"). They are a useful view, not the model's reasoning.
 
 ## Run it locally
@@ -31,9 +34,10 @@ Needs Node.js 22 and Python 3.12.
 
 ```bash
 pip install -r model/requirements.txt
-python model/build.py --out frontend/public/model
+python model/build.py 135m
 cd frontend
 npm install
+npm run example
 npm run dev
 ```
 
@@ -41,6 +45,6 @@ To work on the interface offline, add `--random` to the build command. It makes 
 
 ## Privacy and secrets
 
-Questions never leave the browser. The repository holds no keys or passwords, and `.gitignore` blocks `.env` files and model weights.
+Questions stay in the browser, unless you turn on Wikipedia lookup. That sends the main words of the question to Wikipedia. The repository holds no keys or passwords, and `.gitignore` blocks `.env` files and model weights.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.

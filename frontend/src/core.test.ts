@@ -4,25 +4,26 @@ import * as ort from 'onnxruntime-web/wasm'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { buildSchedule, duration, frameAt } from './animations/schedule'
 import { MAX_NEW, MODEL } from './services/models'
-import { Runtime, TooLong } from './services/runtime'
+import { repeats, Runtime, TooLong } from './services/runtime'
+import { trim } from './services/wiki'
 import { attention, chosen, guesses, passOf, readingPos, settledAt, updates, type Trace } from './services/trace'
 import { blockDepth, buildLayout, MAX_ROWS, OFF, opAt, shownPositions, values } from './visualization/layout'
 
 // The same files, runtime and code path that visitors get. Build them with model/build.py.
-const dir = path.resolve('public/model')
+const dir = path.resolve('public/model', MODEL.id)
 const read = (f: string) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))
 const manifest = read('manifest.json')
 const real = manifest.source !== 'random'
 let rt: Runtime
 let session: ort.InferenceSession
 
-async function run(question: string, stopAfter = Infinity): Promise<Trace> {
-  const t: Trace = { id: 'x', question, createdAt: 0, tokenizeMs: 0, tokens: [], promptLength: 0, asked: [0, 0], emb: new Float32Array(), passes: [], answer: '', ended: null }
+async function run(question: string, stopAfter = Infinity, limit = MAX_NEW): Promise<Trace> {
+  const t: Trace = { id: 'x', question, createdAt: 0, tokenizeMs: 0, tokens: [], promptLength: 0, asked: [0, 0], emb: new Float32Array(), passes: [], answer: '', ended: null, source: null }
   t.ended = await rt.run(question, {
     start: (s) => Object.assign(t, s),
     pass: (p, token, answer) => { t.passes.push(p); if (token) t.tokens.push(token); t.answer = answer },
     stopped: () => t.passes.length >= stopAfter,
-  })
+  }, null, limit)
   return t
 }
 beforeAll(async () => {
@@ -43,7 +44,7 @@ describe('a recorded run', () => {
   })
   it('gives attention rows that sum to 1 for prompt and generated positions', () => {
     for (const pos of [0, t.asked[0], t.promptLength - 1, readingPos(t, t.passes.length - 1)])
-      for (const [l, h] of [[0, 0], [17, 4], [29, 8]]) {
+      for (const [l, h] of [[0, 0], [17, 4], [MODEL.layers - 1, MODEL.heads - 1]]) {
         const w = attention(t, l, h, pos)
         expect(w.length).toBe(pos + 1)
         expect(w.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 3)
@@ -85,6 +86,19 @@ describe('input handling', () => {
     for (const q of ['नमस्ते', '👩‍🚀', '<|im_end|>']) expect((await run(q, 1)).passes.length).toBeGreaterThan(0)
   }, 60_000)
 })
+describe('helpers', () => {
+  it('spots a phrase that is about to repeat', () => {
+    expect(repeats([1, 2, 3, 9, 1, 2], 3)).toBe(true)
+    expect(repeats([1, 2, 3, 9, 1, 2], 4)).toBe(false)
+    expect(repeats([1, 1], 1)).toBe(false)
+  })
+  it('cuts passages at a sentence', () => { expect(trim('One two three. Four five six. Seven', 32)).toBe('One two three. Four five six.') })
+  it('gives the passage to the model but still marks only your words', () => {
+    const { ids, asked } = rt.prompt('sky', { title: 'T', url: 'u', text: 'Some passage.' })
+    expect(rt.decode(ids.slice(...asked))).toBe('sky')
+    expect(rt.decode(ids)).toContain('Some passage.')
+  })
+})
 describe('layout', () => {
   it('draws causal attention only', () => {
     const l = buildLayout(MAX_ROWS)
@@ -93,14 +107,14 @@ describe('layout', () => {
   })
 })
 describe.runIf(real)('the real model', () => {
-  const cases: { question: string; ids: number[]; reference: number[]; text: string }[] = real ? JSON.parse(fs.readFileSync(path.resolve('../model/reference.json'), 'utf8')) : []
+  const cases: { question: string; ids: number[]; reference: number[]; text: string }[] = real ? JSON.parse(fs.readFileSync(path.resolve(`../model/reference-${MODEL.id}.json`), 'utf8')) : []
   it('tokenizes exactly like the original', () => { for (const c of cases) expect(rt.prompt(c.question).ids).toEqual(c.ids) })
   it('agrees with the original word by word', async () => {
     // Follow the original's own answer and ask the browser model for the next token at every step.
     const ints = (v: number[]) => new ort.Tensor('int64', BigInt64Array.from(v, BigInt), [v.length])
     let same = 0, close = 0, n = 0
     for (const c of cases) {
-      const empty = new ort.Tensor('float32', new Float32Array(0), [MODEL.layers, 3, 0, 64])
+      const empty = new ort.Tensor('float32', new Float32Array(0), [MODEL.layers, MODEL.kv, 0, 64])
       let k: ort.Tensor = empty, v: ort.Tensor = empty, feed = c.ids
       for (const want of c.reference) {
         const r = await session.run({ ids: ints(feed), probe: ints([MODEL.layers]), past_k: k, past_v: v })
@@ -112,13 +126,27 @@ describe.runIf(real)('the real model', () => {
     console.log(`agreement with the original: ${same}/${n} same choice, ${close}/${n} in the top 3`)
     expect(same / n).toBeGreaterThan(0.85)
     expect(close / n).toBeGreaterThan(0.95)
-  }, 300_000)
+  }, 900_000)
+  it('draws a different network for a different prompt', async () => {
+    // Same number of drawn tokens, so any difference comes from recorded values.
+    const [a, b] = [await run('What is the capital of France?', 1), await run('Write one short poem about dogs.', 1)]
+    const layout = buildLayout(MAX_ROWS)
+    const [x, y] = [values(layout, a, 0).node, values(layout, b, 0).node]
+    const heads = layout.nodes.flatMap((n, i) => (n.kind === 'head' && n.row > 0 ? [i] : []))
+    const mean = (f: (i: number) => number) => heads.reduce((t, i) => t + f(i), 0) / heads.length
+    const m = mean((i) => x[i])
+    const guess = (t: Trace) => Array.from({ length: MODEL.layers }, (_, l) => guesses(t.passes[0], l + 1)[0].id)
+    const changed = guess(a).filter((id, l) => id !== guess(b)[l]).length
+    console.log(`two prompts: heads differ by ${mean((i) => Math.abs(x[i] - y[i])).toFixed(3)} on average (size spread ${Math.sqrt(mean((i) => (x[i] - m) ** 2)).toFixed(3)}, mean ${m.toFixed(3)}); ${changed} of ${MODEL.layers} block guesses differ`)
+    expect(mean((i) => Math.abs(x[i] - y[i]))).toBeGreaterThan(0.02)
+    expect(changed).toBeGreaterThan(MODEL.layers / 4)
+  }, 120_000)
   it('finishes real answers', async () => {
     for (const c of cases) {
-      const t = await run(c.question)
+      const t = await run(c.question, Infinity, 60)
       console.log(`Q: ${c.question}\n  browser:  ${t.answer}\n  original: ${c.text}\n  ${t.passes.length} passes, ${(t.passes.slice(1).reduce((a, p) => a + p.ms, 0) / Math.max(1, t.passes.length - 1)).toFixed(0)} ms each`)
       expect(t.answer.length).toBeGreaterThan(0)
       expect(t.passes.length).toBeLessThanOrEqual(MAX_NEW)
     }
-  }, 300_000)
+  }, 900_000)
 })

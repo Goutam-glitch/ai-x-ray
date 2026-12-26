@@ -1,19 +1,21 @@
 """Builds the browser model for AI X-Ray.
 
-Writes SmolLM2-135M-Instruct as an ONNX graph that also returns what happens inside it:
+Writes SmolLM2-Instruct (135M or 360M) as an ONNX graph that also returns what happens inside it:
 attention weights, update sizes, feed-forward activity and each block's best guess.
 Weights are stored as 8-bit integers. A float copy of the same graph is compared with the
 original PyTorch model, and the build fails if they disagree.
 
-  python build.py --out ../frontend/public/model            real weights (needs Hugging Face)
-  python build.py --out ../frontend/public/model --random   tiny random model for offline UI work
+  python build.py 135m            real weights (needs Hugging Face)
+  python build.py 135m --random   same-sized random model for offline UI work
 """
 import argparse, json, pathlib, shutil
 import numpy as np
 import onnx
 from onnx import TensorProto as T, helper as h, numpy_helper as nh
 
-REPO = "HuggingFaceTB/SmolLM2-135M-Instruct"
+SIZES = {"135m": dict(num_hidden_layers=30, num_attention_heads=9, num_key_value_heads=3, hidden_size=576, intermediate_size=1536),
+         "360m": dict(num_hidden_layers=32, num_attention_heads=15, num_key_value_heads=5, hidden_size=960, intermediate_size=2560)}
+REPO = "HuggingFaceTB/SmolLM2-{}-Instruct"
 PART = 24 * 1024 * 1024
 MAXPOS = 1024
 FFN_GROUPS = 8
@@ -28,8 +30,8 @@ def chat(q):
 class G:
     """A few helpers so the graph below reads like the maths."""
 
-    def __init__(self, quantize):
-        self.nodes, self.init, self.n, self.quantize, self.consts = [], [], 0, quantize, {}
+    def __init__(self, bits):
+        self.nodes, self.init, self.n, self.bits, self.consts = [], [], 0, bits, {}
 
     def name(self):
         self.n += 1
@@ -57,7 +59,7 @@ class G:
     def linear(self, x, w):
         """x @ w.T, where w is [out, in] as PyTorch stores it."""
         w = w.T
-        if not self.quantize:
+        if not self.bits:
             return self.op("MatMul", x, self.c(w))
         q, scale = quant(w)
         return self.int_matmul(x, self.c(q, np.int8), self.c(scale))
@@ -87,14 +89,14 @@ def quant(w):
     return np.clip(np.round(w / s), -127, 127).astype(np.int8), s.astype(np.float32)
 
 
-def build(cfg, W, quantize):
-    g = G(quantize)
+def build(cfg, W, bits):
+    g = G(bits)
     L, H, KV, D = cfg["num_hidden_layers"], cfg["num_attention_heads"], cfg["num_key_value_heads"], cfg["hidden_size"]
     hd, F, eps = D // H, cfg["intermediate_size"], cfg["rms_norm_eps"]
     E = W["model.embed_tokens.weight"]
 
     # The input table and the output projection are the same weights, so they are stored once.
-    if quantize:
+    if bits:
         q, scale = quant(E.T)
         table, tscale = g.c(q, np.int8), g.c(scale)
         rows = g.op("Cast", g.op("Transpose", g.op("Gather", table, "ids", axis=1), perm=[1, 0]), to=T.FLOAT)
@@ -155,7 +157,7 @@ def build(cfg, W, quantize):
     # "probe" picks which depths to read out. The last one is the model's real output.
     last = g.stack([g.op("Gather", t, g.c(-1, np.int64)) for t in hidden])
     probe = g.rms(g.op("Gather", last, "probe"), W["model.norm.weight"], eps)
-    scores = g.int_matmul(probe, table, tscale) if quantize else g.op("MatMul", probe, table)
+    scores = g.int_matmul(probe, table, tscale) if bits else g.op("MatMul", probe, table)
     lens_p, lens_id = g.op("TopK", g.op("Softmax", scores, axis=-1), g.i(5), outs=2, axis=-1)
 
     outs = {
@@ -165,7 +167,7 @@ def build(cfg, W, quantize):
         "d_attn": (g.stack(du), T.FLOAT, 2), "d_ffn": (g.stack(df), T.FLOAT, 2),
         "ffn": (g.stack(fg), T.FLOAT, 3), "emb": (emb, T.FLOAT, 2),
     }
-    if not quantize:
+    if not bits:
         outs["scores"] = (scores, T.FLOAT, 2)
     for name, (src, _, _) in outs.items():
         g.nodes.append(h.make_node("Identity", [src], [name]))
@@ -228,9 +230,8 @@ def check_original(cfg, model, src, out):
     pathlib.Path(out).write_text(json.dumps(cases, indent=1))
 
 
-def random_source():
-    cfg = dict(num_hidden_layers=30, num_attention_heads=9, num_key_value_heads=3, hidden_size=576, intermediate_size=1536,
-               rms_norm_eps=1e-5, rope_theta=100000.0)
+def random_source(size):
+    cfg = dict(SIZES[size], rms_norm_eps=1e-5, rope_theta=100000.0)
     # A stand-in tokenizer: single bytes, plus filler words so every id can be decoded.
     keep = [*range(33, 127), *range(161, 173), *range(174, 256)]
     letters = [chr(b) for b in keep] + [chr(256 + n) for n in range(256 - len(keep))]
@@ -242,22 +243,23 @@ def random_source():
            "added_tokens": [{"id": n, "content": w, "single_word": False, "lstrip": False, "rstrip": False, "normalized": False, "special": True} for n, w in enumerate(special)],
            "model": {"type": "BPE", "dropout": None, "unk_token": None, "continuing_subword_prefix": None, "end_of_word_suffix": None,
                      "fuse_unk": False, "byte_fallback": False, "ignore_merges": False, "vocab": {w: n for n, w in enumerate(words)}, "merges": []}}
-    r, D, F = np.random.default_rng(0), 576, 1536
+    r, D, F = np.random.default_rng(0), cfg["hidden_size"], cfg["intermediate_size"]
+    KD = cfg["num_key_value_heads"] * 64
     n = lambda *s: (r.standard_normal(s, np.float32) * 0.04)
     W = {"model.embed_tokens.weight": n(49152, D), "model.norm.weight": np.ones(D, np.float32)}
-    for l in range(30):
+    for l in range(cfg["num_hidden_layers"]):
         p = f"model.layers.{l}."
         W |= {p + "input_layernorm.weight": np.ones(D, np.float32), p + "post_attention_layernorm.weight": np.ones(D, np.float32),
-              p + "self_attn.q_proj.weight": n(D, D), p + "self_attn.k_proj.weight": n(192, D), p + "self_attn.v_proj.weight": n(192, D),
+              p + "self_attn.q_proj.weight": n(D, D), p + "self_attn.k_proj.weight": n(KD, D), p + "self_attn.v_proj.weight": n(KD, D),
               p + "self_attn.o_proj.weight": n(D, D), p + "mlp.gate_proj.weight": n(F, D), p + "mlp.up_proj.weight": n(F, D), p + "mlp.down_proj.weight": n(D, F)}
     return cfg, W, json.dumps(tok), {"tokenizer_class": "GPT2Tokenizer"}
 
 
-def real_source():
+def real_source(size):
     import torch
     from huggingface_hub import snapshot_download
     from safetensors.torch import load_file
-    src = snapshot_download(REPO, allow_patterns=["*.json", "model.safetensors", "merges.txt"])
+    src = snapshot_download(REPO.format(size.upper()), allow_patterns=["*.json", "model.safetensors", "merges.txt"])
     d = pathlib.Path(src)
     W = {k: v.to(torch.float32).numpy() for k, v in load_file(d / "model.safetensors").items()}
     return json.loads((d / "config.json").read_text()), W, (d / "tokenizer.json").read_text(), json.loads((d / "tokenizer_config.json").read_text()), src
@@ -265,17 +267,19 @@ def real_source():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", required=True)
+    ap.add_argument("size", choices=SIZES)
     ap.add_argument("--random", action="store_true")
     a = ap.parse_args()
-    cfg, W, tok, tokcfg, *src = random_source() if a.random else real_source()
-    fl = build(cfg, W, False)
-    check_cache(cfg, fl)
-    if src:
-        check_original(cfg, fl, src[0], pathlib.Path(__file__).with_name("reference.json"))
-    del fl
-    data = build(cfg, W, True).SerializeToString()
-    out = pathlib.Path(a.out)
+    here = pathlib.Path(__file__).resolve().parent
+    out = here.parent / "frontend/public/model" / a.size
+    cfg, W, tok, tokcfg, *src = (random_source if a.random else real_source)(a.size)
+    if not (a.random and a.size == "360m"):  # saves memory on small machines
+        fl = build(cfg, W, 0)
+        check_cache(cfg, fl)
+        if src:
+            check_original(cfg, fl, src[0], here / f"reference-{a.size}.json")
+        del fl
+    data = build(cfg, W, 8).SerializeToString()
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     parts = [data[i:i + PART] for i in range(0, len(data), PART)]
@@ -285,9 +289,9 @@ def main():
     (out / "tokenizer_config.json").write_text(json.dumps(tokcfg))
     import hashlib
     (out / "manifest.json").write_text(json.dumps({
-        "source": "random" if a.random else REPO, "version": hashlib.sha256(data).hexdigest()[:12],
+        "source": "random" if a.random else REPO.format(a.size.upper()), "version": hashlib.sha256(data).hexdigest()[:12], 
         "bytes": len(data), "parts": [f"model.{i}.bin" for i in range(len(parts))]}))
-    print(f"wrote {len(data) / 1e6:.0f} MB in {len(parts)} parts")
+    print(f"{a.size}: wrote {len(data) / 1e6:.0f} MB in {len(parts)} parts")
 
 
 if __name__ == "__main__":

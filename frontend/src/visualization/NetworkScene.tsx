@@ -6,7 +6,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { frameAt } from '../animations/schedule'
 import { MODEL } from '../services/models'
 import { useStore } from '../services/store'
-import { label as tokenLabel, type Trace } from '../services/trace'
+import { chosen, guesses, label as tokenLabel, type Trace } from '../services/trace'
 import { BLOCK, blockDepth, buildLayout, D_EMBED, D_END, PER_TIER, place, rowZ, shownPositions, tierOf, TIER, values, type Layout } from './layout'
 
 /** Playback runs on the GPU from these uniforms. Recorded values are uploaded once per pass. */
@@ -29,9 +29,11 @@ const COMMON = /* glsl */ `
 const nodeVert = /* glsl */ `
   attribute vec4 aData; attribute float aValue;
   varying vec3 vN; varying vec4 vData; varying float vValue;
+  uniform float uFront;
+  float passed(float depth) { return step(depth, uFront); }
   void main() {
     vData = aData; vValue = aValue; vN = normalize(mat3(modelMatrix) * normal);
-    gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.);
+    gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position * mix(1., .35 + 1.5 * aValue, passed(aData.x)), 1.);
   }`
 const nodeFrag = /* glsl */ `
   varying vec3 vN; varying vec4 vData; varying float vValue; uniform float uPick;
@@ -178,7 +180,7 @@ function Playback({ uniforms, rows }: { uniforms: U; rows: number }) {
 }
 
 const TIERS = Math.ceil(MODEL.layers / PER_TIER)
-const CENTER: [number, number] = [(PER_TIER * BLOCK - 3) / 2, (-(TIERS - 1) * TIER) / 2]
+const CENTER: [number, number] = [(PER_TIER * BLOCK - 3) / 2, (-(TIERS - 1) * TIER) / 2 + 0.7]
 
 function CameraRig() {
   const block = useStore((s) => s.block)
@@ -190,7 +192,7 @@ function CameraRig() {
     const whole = block === null
     const [bx, by] = whole ? CENTER : place(blockDepth(block) + 0.85, block)
     const tan = 2 * Math.tan((35 * Math.PI) / 360)
-    const [w, h] = whole ? [PER_TIER * BLOCK + 8.5, TIERS * TIER + 1.6] : [5.4, 4.2]
+    const [w, h] = whole ? [PER_TIER * BLOCK + 8.5, TIERS * TIER + 3.4] : [5.4, 4.2]
     const dist = Math.max(w / (tan * aspect), h / tan) + 2
     const t = new THREE.Vector3(bx, by, 0)
     goal.current = { t, p: t.clone().addScaledVector(new THREE.Vector3(-0.3, 0.42, 1).normalize(), dist) }
@@ -241,6 +243,10 @@ function Label({ at, text, color, align, onClick }: { at: [number, number, numbe
 }
 
 function Labels({ trace, pass, rows }: { trace: Trace | null; pass: number; rows: number }) {
+  // Blocks the signal has finished with, so each guess appears as the signal passes.
+  const reached = useStore((s) => (s.trace && s.segments.length ? Math.min(MODEL.layers, Math.floor((frameAt(s.playhead, s.segments, s.trace).front - blockDepth(0)) / BLOCK)) : 0))
+  const p = trace?.passes[pass]
+  const final = p ? chosen(p).id : -1
   const [block, openBlock] = useStore(useShallow((s) => [s.block, s.openBlock]))
   const narrow = useThree((s) => s.size.width < 620)
   const back = rowZ(0, rows)
@@ -256,19 +262,26 @@ function Labels({ trace, pass, rows }: { trace: Trace | null; pass: number; rows
         <Label key={l} at={[place(blockDepth(l) + 0.9, l)[0], -tierOf(l) * TIER + 1.35, back]} align={0.5} color={block === l ? '#38bdf0' : '#a9b3ba'}
           text={block === null ? `${l + 1}` : `Block ${l + 1}`} onClick={() => openBlock(l)} />
       ))}
+      {p && !narrow && Array.from({ length: Math.max(0, reached) }, (_, l) => {
+        if (block !== null && Math.abs(l - block) > 1) return null
+        const g = guesses(p, l + 1)[0]
+        return <Label key={`g${l}`} at={[place(blockDepth(l) + 0.9, l)[0], -tierOf(l) * TIER + 1.35 + (block === null ? 0.5 : 0.22), back]} align={0.5}
+          color={g.id === final ? '#38bdf0' : '#e9edef'} text={tokenLabel(g).replace(/^·/, '').slice(0, block === null ? 7 : 14) || '·'} onClick={() => openBlock(l)} />
+      })}
       {block === null && !narrow && <Label at={[place(D_END, MODEL.layers)[0] + 0.3, -(TIERS - 1) * TIER + 1.35, rowZ(rows - 1, rows)]} align={0.5} color="#a9b3ba" text="Output" />}
     </>
   )
 }
 
 export function NetworkScene() {
+  const lite = useStore((s) => s.lite)
   const trace = useStore((s) => s.trace)
   const pass = useStore((s) => (s.trace && s.segments.length ? frameAt(s.playhead, s.segments, s.trace).pass : 0))
   const rows = trace?.passes.length ? shownPositions(trace, 0).length : 5
   const layout = useMemo(() => buildLayout(rows), [rows])
   const uniforms = useMemo(makeUniforms, [])
   return (
-    <Canvas frameloop="demand" dpr={[1, 1.75]} camera={{ fov: 35, position: [0, 14, 50], near: 0.1, far: 250 }} aria-label="3D view of the network. The 2D view works with a keyboard.">
+    <Canvas frameloop="demand" dpr={lite ? 1 : [1, 1.75]} camera={{ fov: 35, position: [0, 14, 50], near: 0.1, far: 250 }} aria-label="3D view of the network. The 2D view works with a keyboard.">
       <Playback uniforms={uniforms} rows={rows} />
       <CameraRig />
       <Net layout={layout} uniforms={uniforms} trace={trace} pass={pass} interactive />

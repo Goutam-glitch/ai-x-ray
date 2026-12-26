@@ -1,10 +1,14 @@
 import { create } from 'zustand'
 import { buildSchedule, duration, type Segment } from '../animations/schedule'
+import { isLite, save, saved } from './device'
+import { unpack } from './example'
 import type { FromWorker, ToWorker } from './model.worker'
+import { MAX_NEW, MAX_NEW_LITE, MODEL } from './models'
 import { loadSessions, saveSessions, type Session } from './sessions'
 import type { StageId, Trace } from './trace'
+import { lookUp, type Source } from './wiki'
 
-export type Status = { kind: 'idle' } | { kind: 'loading'; share: number } | { kind: 'preparing' } | { kind: 'reading' } | { kind: 'writing' }
+export type Status = { kind: 'idle' } | { kind: 'loading'; share: number } | { kind: 'preparing' } | { kind: 'searching' } | { kind: 'reading' } | { kind: 'writing' }
 interface State {
   trace: Trace | null
   segments: Segment[]
@@ -18,7 +22,12 @@ interface State {
   pos: number | null
   view: '3d' | '2d'
   sessions: Session[]
-  ask(q: string): void
+  simple: boolean
+  wiki: boolean
+  lite: boolean
+  /** Tour step, or null when closed. */
+  tour: number | null
+  ask(q: string): Promise<void>
   stop(): void
   seek(t: number): void
   toggle(): void
@@ -26,6 +35,9 @@ interface State {
   goTo(stage: StageId): void
   openBlock(b: number | null, head?: number | null, pos?: number | null): void
   setView(v: '3d' | '2d'): void
+  setOption(key: 'simple' | 'wiki' | 'lite', on: boolean): void
+  setTour(step: number | null): void
+  loadExample(): Promise<void>
   clearSessions(): void
 }
 const ERRORS = {
@@ -36,9 +48,13 @@ const ERRORS = {
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 let worker: Worker | null = null
 let loaded = false
+/** Set VITE_MODEL_HOST at build time to serve the model files from somewhere else. */
+const modelBase = () => new URL(`${MODEL.id}/`, import.meta.env.VITE_MODEL_HOST || new URL('model/', new URL(import.meta.env.BASE_URL, location.href.split('#')[0]))).href
 
 export const useStore = create<State>((set, get) => {
   let question = ''
+  let source: Source | null = null
+  const closed = { block: null, head: null, pos: null }
   const receive = ({ data: m }: MessageEvent<FromWorker>) => {
     const t = get().trace
     switch (m.type) {
@@ -47,8 +63,8 @@ export const useStore = create<State>((set, get) => {
       case 'start':
         loaded = true
         return set({
-          trace: { id: crypto.randomUUID(), question, createdAt: Date.now(), ...m.data, passes: [], answer: '', ended: null },
-          status: { kind: 'writing' }, segments: [], playhead: 0, playing: false, block: null, head: null, pos: null,
+          trace: { id: crypto.randomUUID(), question, createdAt: Date.now(), ...m.data, passes: [], answer: '', ended: null, source },
+          status: { kind: 'writing' }, segments: [], playhead: 0, playing: false, tour: null, ...closed,
         })
       case 'pass': {
         if (!t) return
@@ -59,28 +75,36 @@ export const useStore = create<State>((set, get) => {
       }
       case 'end': {
         if (!t) return
-        const still = reducedMotion()
         const sessions = [{ question, at: Date.now() }, ...get().sessions.filter((s) => s.question !== question)].slice(0, 12)
         saveSessions(sessions)
-        return set({ trace: { ...t, ended: m.reason }, status: { kind: 'idle' }, sessions, ...(still ? {} : { playhead: 0, playing: true }) })
+        return set({ trace: { ...t, ended: m.reason }, status: { kind: 'idle' }, sessions, ...(reducedMotion() ? {} : { playhead: 0, playing: true }) })
       }
       case 'error': return set({ status: { kind: 'idle' }, error: ERRORS[m.reason] })
     }
   }
+  const lite = saved('lite', isLite())
   return {
-    trace: null, segments: [], playhead: 0, playing: false, status: { kind: 'idle' }, error: null,
-    block: null, head: null, pos: null, view: '3d', sessions: loadSessions(),
-    ask(q) {
+    trace: null, segments: [], playhead: 0, playing: false, status: { kind: 'idle' }, error: null, ...closed,
+    view: lite ? '2d' : '3d', sessions: loadSessions(), simple: saved('simple', true), wiki: saved('wiki', false), lite, tour: null,
+    async ask(q) {
       if (!q.trim() || get().status.kind !== 'idle') return
       question = q.trim()
-      set({ error: null, playing: false, status: loaded ? { kind: 'reading' } : { kind: 'loading', share: 0 } })
+      source = null
+      set({ error: null, playing: false, tour: null })
+      if (get().wiki) {
+        set({ status: { kind: 'searching' } })
+        try {
+          source = await lookUp(question)
+          if (!source) set({ error: 'Wikipedia had no match, so the model is answering on its own.' })
+        } catch { set({ error: 'Wikipedia could not be reached, so the model is answering on its own.' }) }
+      }
+      set({ status: loaded ? { kind: 'reading' } : { kind: 'loading', share: 0 } })
       if (!worker) {
-        worker = new Worker(new URL('./model.worker.ts', import.meta.url), { type: 'module' })
+        worker = new Worker(new URL('./model.worker.ts', import.meta.url), { type: 'module', name: MODEL.id })
         worker.onmessage = receive
         worker.onerror = () => { worker?.terminate(); worker = null; loaded = false; set({ status: { kind: 'idle' }, error: ERRORS.download }) }
       }
-      const base = new URL('model/', new URL(import.meta.env.BASE_URL, location.href.split('#')[0])).href
-      worker.postMessage({ type: 'run', question, base } satisfies ToWorker)
+      worker.postMessage({ type: 'run', question, base: modelBase(), source, limit: get().lite ? MAX_NEW_LITE : MAX_NEW } satisfies ToWorker)
     },
     stop() { worker?.postMessage({ type: 'stop' } satisfies ToWorker) },
     seek(t) {
@@ -94,13 +118,27 @@ export const useStore = create<State>((set, get) => {
       if (!segments.length || status.kind !== 'idle') return
       set(!playing && playhead >= duration(segments) ? { playhead: 0, playing: true } : { playing: !playing })
     },
-    replay() { if (get().segments.length && get().status.kind === 'idle') set({ playhead: 0, playing: true, block: null, head: null, pos: null }) },
+    replay() { if (get().segments.length && get().status.kind === 'idle') set({ playhead: 0, playing: true, ...closed }) },
     goTo(stage) {
       const seg = get().segments.find((s) => s.stage === stage)
-      if (seg) set({ playhead: stage === 'prediction' ? seg.start + 0.01 : seg.end - 0.02, playing: false, block: null, head: null, pos: null })
+      if (seg) set({ playhead: stage === 'prediction' ? seg.start + 0.01 : seg.end - 0.02, playing: false, ...closed })
     },
-    openBlock: (block, head = null, pos = null) => set(block === null ? { block, head: null, pos: null } : { block, head, pos, playing: false }),
+    openBlock: (block, head = null, pos = null) => set(block === null ? closed : { block, head, pos, playing: false }),
     setView: (view) => set({ view }),
+    setOption(key, on) { save(key, on); set({ [key]: on, ...(key === 'lite' ? { view: on ? '2d' : '3d' } : {}) } as Partial<State>) },
+    setTour: (tour) => set({ tour }),
+    /** Shows a run recorded with this same model, so there is something to explore before any large download. */
+    async loadExample() {
+      if (get().trace) return
+      try {
+        const r = await fetch(`${modelBase()}example.bin`)
+        if (!r.ok) return
+        const trace = unpack(await r.arrayBuffer())
+        if (get().trace || get().status.kind !== 'idle') return
+        const segments = buildSchedule(trace)
+        set({ trace, segments, playhead: segments[4].end - 0.02, playing: false, ...(saved('toured', false) ? {} : { tour: 0 }) })
+      } catch { /* the workspace works without it */ }
+    },
     clearSessions() { saveSessions([]); set({ sessions: [] }) },
   }
 })

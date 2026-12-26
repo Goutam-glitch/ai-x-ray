@@ -1,17 +1,27 @@
 import { useFrameState } from '../hooks/useFrameState'
-import { MODEL } from '../services/models'
+import { MODEL, MODELS, switchModel } from '../services/models'
 import { useStore } from '../services/store'
 import { STAGES } from '../services/trace'
 
 export function Sidebar() {
-  const { segments, sessions, goTo, ask, clearSessions, status, block } = useStore()
+  const { segments, sessions, goTo, ask, clearSessions, status, block, wiki, lite, simple, setOption } = useStore()
   const { stage } = useFrameState()
   const idle = status.kind === 'idle'
   return (
     <aside aria-label="Model and pipeline" className="min-h-0 overflow-y-auto border-line bg-panel max-lg:border-t lg:border-r">
       <section className="border-b border-line p-4">
-        <h2 className="text-sm font-semibold">{MODEL.name}</h2>
-        <p className="mt-1 text-[13px] text-soft">Runs on your device. The first question downloads {MODEL.download}, then your browser keeps it. It is a very small model and often gets facts wrong.</p>
+        <label className="block text-sm font-semibold" htmlFor="model">Model</label>
+        <select id="model" value={MODEL.id} disabled={!idle} onChange={(e) => switchModel(e.target.value)} className="mt-1.5 w-full border border-edge bg-raised px-2 py-1.5 text-sm">
+          {MODELS.map((m) => <option key={m.id} value={m.id}>{m.name}, {m.megabytes} MB</option>)}
+        </select>
+        <p className="mt-2 text-[13px] text-soft">{MODEL.about} It downloads once, with your first question, and runs on your device.</p>
+      </section>
+      <section className="grid gap-2 border-b border-line p-4 text-sm">
+        <h2 className="font-semibold">Options</h2>
+        {([['simple', simple, 'Simple words', ''], ['wiki', wiki, 'Use Wikipedia', 'Sends the main words of your question to Wikipedia and gives the AI a short passage to read.'], ['lite', lite, 'Light mode', 'For phones and older laptops: 2D view and shorter answers.']] as const).map(([k, on, name, note]) => (
+          <label key={k} className="flex cursor-pointer items-start gap-2.5"><input type="checkbox" className="mt-1 accent-signal" checked={on} onChange={(e) => setOption(k, e.target.checked)} />
+            <span>{name}{note && <span className="block text-[13px] text-soft">{note}</span>}</span></label>
+        ))}
       </section>
       <nav aria-label="Processing stages" className="border-b border-line py-3">
         <h2 className="px-4 pb-1.5 text-sm font-semibold">Pipeline</h2>
