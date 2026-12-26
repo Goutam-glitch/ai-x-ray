@@ -63,9 +63,12 @@ class G:
         return self.int_matmul(x, self.c(q, np.int8), self.c(scale))
 
     def int_matmul(self, x, q, scale):
-        xq, xs, xz = self.op("DynamicQuantizeLinear", x, outs=3)
+        # Scale each token to -1..1 first. The first token carries huge values, and without this
+        # one shared 8-bit range would leave almost no precision for every other token.
+        peak = self.op("Add", self.op("ReduceMax", self.op("Abs", x), self.i(-1), keepdims=1), self.c(1e-9))
+        xq, xs, xz = self.op("DynamicQuantizeLinear", self.op("Div", x, peak), outs=3)
         y = self.op("Cast", self.op("MatMulInteger", xq, q, xz), to=T.FLOAT)
-        return self.op("Mul", y, self.op("Mul", xs, scale))
+        return self.op("Mul", self.op("Mul", y, self.op("Mul", xs, scale)), peak)
 
     def rms(self, x, w, eps):
         m = self.op("ReduceMean", self.op("Mul", x, x), self.i(-1), keepdims=1)

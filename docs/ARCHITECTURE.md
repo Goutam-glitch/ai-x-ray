@@ -9,8 +9,8 @@ model/build.py  ->  model parts on GitHub Pages  ->  web worker  ->  Trace  ->  
 
 Ready-made browser exports return only output scores. `model/build.py` writes the SmolLM2 computation as an ONNX graph by hand so that it also returns attention, update sizes, feed-forward activity and per-block guesses.
 
-- Weights are 8-bit, one scale per output column. The embedding table is shared with the output layer.
-- The build compares an unquantized copy with the original PyTorch model on five prompts and fails if output scores or attention differ.
+- Weights are 8-bit, one scale per output column, and each token is scaled on its own before rounding. The embedding table is shared with the output layer.
+- The build compares an unquantized copy with the original PyTorch model on five prompts and fails if output scores or attention differ. The tests then require the 8-bit version to pick the same next token as the original at least 85% of the time.
 - The file is split into 24 MB parts for progress and caching.
 
 ## The app

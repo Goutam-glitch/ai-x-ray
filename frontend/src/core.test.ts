@@ -14,6 +14,7 @@ const read = (f: string) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'
 const manifest = read('manifest.json')
 const real = manifest.source !== 'random'
 let rt: Runtime
+let session: ort.InferenceSession
 
 async function run(question: string, stopAfter = Infinity): Promise<Trace> {
   const t: Trace = { id: 'x', question, createdAt: 0, tokenizeMs: 0, tokens: [], promptLength: 0, asked: [0, 0], emb: new Float32Array(), passes: [], answer: '', ended: null }
@@ -28,7 +29,8 @@ beforeAll(async () => {
   ort.env.wasm.numThreads = 1
   const bytes = Buffer.concat(manifest.parts.map((p: string) => fs.readFileSync(path.join(dir, p))))
   expect(bytes.length).toBe(manifest.bytes)
-  rt = new Runtime(ort, await ort.InferenceSession.create(new Uint8Array(bytes)), read('tokenizer.json'), read('tokenizer_config.json'))
+  session = await ort.InferenceSession.create(new Uint8Array(bytes))
+  rt = new Runtime(ort, session, read('tokenizer.json'), read('tokenizer_config.json'))
 }, 120_000)
 
 describe('a recorded run', () => {
@@ -93,15 +95,30 @@ describe('layout', () => {
 describe.runIf(real)('the real model', () => {
   const cases: { question: string; ids: number[]; reference: number[]; text: string }[] = real ? JSON.parse(fs.readFileSync(path.resolve('../model/reference.json'), 'utf8')) : []
   it('tokenizes exactly like the original', () => { for (const c of cases) expect(rt.prompt(c.question).ids).toEqual(c.ids) })
-  it('answers like the original', async () => {
-    let first = 0
+  it('agrees with the original word by word', async () => {
+    // Follow the original's own answer and ask the browser model for the next token at every step.
+    const ints = (v: number[]) => new ort.Tensor('int64', BigInt64Array.from(v, BigInt), [v.length])
+    let same = 0, close = 0, n = 0
+    for (const c of cases) {
+      const empty = new ort.Tensor('float32', new Float32Array(0), [MODEL.layers, 3, 0, 64])
+      let k: ort.Tensor = empty, v: ort.Tensor = empty, feed = c.ids
+      for (const want of c.reference) {
+        const r = await session.run({ ids: ints(feed), probe: ints([MODEL.layers]), past_k: k, past_v: v })
+        const top = Array.from(r.lens_id.data as Int32Array)
+        n++; if (top[0] === want) same++; if (top.slice(0, 3).includes(want)) close++
+        k = r.k; v = r.v; feed = [want]
+      }
+    }
+    console.log(`agreement with the original: ${same}/${n} same choice, ${close}/${n} in the top 3`)
+    expect(same / n).toBeGreaterThan(0.85)
+    expect(close / n).toBeGreaterThan(0.95)
+  }, 300_000)
+  it('finishes real answers', async () => {
     for (const c of cases) {
       const t = await run(c.question)
       console.log(`Q: ${c.question}\n  browser:  ${t.answer}\n  original: ${c.text}\n  ${t.passes.length} passes, ${(t.passes.slice(1).reduce((a, p) => a + p.ms, 0) / Math.max(1, t.passes.length - 1)).toFixed(0)} ms each`)
-      if (chosen(t.passes[0]).id === c.reference[0]) first++
+      expect(t.answer.length).toBeGreaterThan(0)
       expect(t.passes.length).toBeLessThanOrEqual(MAX_NEW)
     }
-    // 8-bit weights may change some words, but most answers must start the same way.
-    expect(first).toBeGreaterThanOrEqual(cases.length - 1)
   }, 300_000)
 })
