@@ -26,7 +26,7 @@ export function repeats(out: number[], next: number): boolean {
  * so one sample exchange shows them. Keep in step with chat() in model/build.py.
  */
 const BEFORE = '<|im_start|>system\nYou are AI X-Ray, a helpful AI assistant that shows people how AI works.<|im_end|>\n'
-  + '<|im_start|>user\nWho are you?<|im_end|>\n<|im_start|>assistant\nMy name is AI X-Ray. I am a small AI model that shows how AI works.<|im_end|>\n<|im_start|>user\n'
+  + '<|im_start|>user\nWho are you?<|im_end|>\n<|im_start|>assistant\nI am AI X-Ray, a small AI model that shows how AI works.<|im_end|>\n<|im_start|>user\n'
 const AFTER = '<|im_end|>\n<|im_start|>assistant\n'
 
 /** Tokenizer, model and the generation loop. No browser APIs, so the tests run the same code. */
