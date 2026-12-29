@@ -5,7 +5,8 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { buildSchedule, duration, frameAt } from './animations/schedule'
 import { MAX_NEW, MODEL } from './services/models'
 import { isAboutAI, repeats, Runtime, TooLong } from './services/runtime'
-import { trim } from './services/wiki'
+import { pictureAt, SLOT, usable } from './services/pictures'
+import { hasTopic, isFactual, related, trim } from './services/wiki'
 import { attention, chosen, guesses, passOf, readingPos, settledAt, updates, type Trace } from './services/trace'
 import { blockDepth, buildLayout, MAX_ROWS, OFF, opAt, shownPositions, values } from './visualization/layout'
 
@@ -96,10 +97,33 @@ describe('helpers', () => {
     for (const q of ['whats your name', "what's ur name?", 'who are you', 'Who r u', 'tell me about yourself', 'who made you', 'hi', 'hello bro', 'are you chatgpt']) expect([q, isAboutAI(q)]).toEqual([q, true])
     for (const q of ['who is the president of india', 'what is python', 'hi how do plants make food', 'What is the capital of France?', 'what are your thoughts on cricket']) expect([q, isAboutAI(q)]).toEqual([q, false])
   })
-  it('spots a phrase that is about to repeat', () => {
-    expect(repeats([1, 2, 3, 9, 1, 2], 3)).toBe(true)
-    expect(repeats([1, 2, 3, 9, 1, 2], 4)).toBe(false)
-    expect(repeats([1, 1], 1)).toBe(false)
+  it('stops loops but leaves repeated names alone', () => {
+    const phrase = [1, 2, 3, 4, 5, 6, 7, 8]
+    expect(repeats([...phrase, 20, ...phrase.slice(0, 7)], 8)).toBe(true)
+    expect(repeats([...phrase, 20, ...phrase.slice(0, 7)], 9)).toBe(false)
+    expect(repeats([31, 32, 33, 34, 35, 9, 31, 32, 33, 34], 35)).toBe(false)
+  })
+  it('looks up facts, but not sums, greetings or writing tasks', () => {
+    for (const q of ['who is mukesh ambani', 'What is the capital of France?', 'how do plants make food', 'ప్రధాన మంత్రి ఎవరు']) expect([q, isFactual(q)]).toEqual([q, true])
+    for (const q of ['What is 2 + 2?', '45*3', 'hi', 'whats your name', 'write a poem about dogs']) expect([q, isFactual(q)]).toEqual([q, false])
+    expect(hasTopic('write a poem about dogs')).toBe(true)
+    expect(hasTopic('what is 12 x 7')).toBe(false)
+    expect(related(['mukesh', 'ambani'], 'Mukesh Dhirubhai Ambani is a businessman')).toBe(true)
+    expect(related(['purple', 'wombat', 'engine'], 'An engine is a machine')).toBe(false)
+  })
+  it('uses only free pictures', () => {
+    const info = { mime: 'image/jpeg', width: 900, height: 600, thumburl: 'x', descriptionurl: 'y', extmetadata: { LicenseShortName: { value: 'CC BY 3.0' } } }
+    expect(usable('File:Dog.jpg', info)).toBe(true)
+    expect(usable('File:Dog.jpg', { ...info, extmetadata: { LicenseShortName: { value: 'Fair use' } } })).toBe(false)
+    expect(usable('File:Dog.jpg', { ...info, extmetadata: undefined as never })).toBe(false)
+    expect(usable('File:Company logo.png', info)).toBe(false)
+  })
+  it('changes pictures slowly and the same way in both directions', () => {
+    expect(SLOT).toBeGreaterThanOrEqual(1)
+    const seq = Array.from({ length: 200 }, (_, i) => pictureAt(i * 0.1, 5)!.index)
+    expect(new Set(seq).size).toBe(5)
+    expect(Array.from({ length: 200 }, (_, i) => pictureAt((199 - i) * 0.1, 5)!.index).reverse()).toEqual(seq)
+    expect(pictureAt(3, 0)).toBeNull()
   })
   it('cuts passages at a sentence', () => { expect(trim('One two three. Four five six. Seven', 32)).toBe('One two three. Four five six.') })
   it('gives the passage to the model but still marks only your words', () => {
@@ -157,6 +181,14 @@ describe.runIf(real)('the real model', () => {
       expect(t.answer).toContain('X-Ray')
     }
     for (const q of ['What is the capital of France?', 'Write one sentence about dogs.', 'who is the president of india']) expect((await run(q, Infinity, 40)).answer).not.toContain('X-Ray')
+  }, 300_000)
+  it('answers from the passage it was given', async () => {
+    const text = 'Mukesh Dhirubhai Ambani (born 19 April 1957) is an Indian businessman who is the chairman and managing director of Reliance Industries, a Fortune Global 500 company and India\'s most valuable company by market value.'
+    let answer = ''
+    await rt.run('who is mukesh ambani', { start() {}, pass: (_p, _t, a) => { answer = a }, stopped: () => false }, { title: 'Mukesh Ambani', url: '', text }, 60)
+    console.log(`passage check: ${answer}`)
+    expect(answer).toMatch(/business|chairman|Reliance/i)
+    expect(answer).not.toMatch(/actor/i)
   }, 300_000)
   it('finishes real answers', async () => {
     for (const c of cases) {

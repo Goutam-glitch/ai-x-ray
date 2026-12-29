@@ -6,6 +6,7 @@ import { MAX_ROWS } from '../visualization/layout'
 import { Network2D } from '../visualization/Network2D'
 import { hasWebGL } from '../visualization/webgl'
 import { Boundary } from './Common'
+import { PictureCredit } from './PictureCredit'
 import { Tour } from './Tour'
 const NetworkScene = lazy(() => import('../visualization/NetworkScene').then((m) => ({ default: m.NetworkScene })))
 
@@ -23,12 +24,20 @@ function Answer({ generated }: { generated: number }) {
   const live = status.kind === 'writing'
   const out = trace.tokens.slice(trace.promptLength)
   return (
-    <div className="max-h-32 shrink-0 overflow-y-auto border-t border-line bg-ink px-4 py-3">
+    <div className={`shrink-0 overflow-y-auto border-t border-line bg-ink px-4 py-3 ${trace.source ? 'max-h-44 gap-6 md:grid md:grid-cols-[1.4fr_1fr]' : 'max-h-32'}`}>
+      <div>
       <p className="text-[13px] text-dim">{trace.example ? 'Example, recorded earlier with this same model: ' : ''}{trace.question}</p>
       <p className="mt-1 whitespace-pre-wrap">{live ? trace.answer : <>{trace.given}{out.map((t, i) => <span key={i} className={i < generated ? '' : 'text-dim'}>{t.text}</span>)}</>}</p>
       {trace.given && <p className="mt-1 text-[13px] text-dim">The app wrote “{trace.given}”. The model wrote the rest.</p>}
-      {trace.source && <p className="mt-1 text-[13px] text-soft">Given to the AI to read: <a className="text-signal underline" href={trace.source.url} target="_blank" rel="noreferrer">{trace.source.title}, Wikipedia</a></p>}
       {trace.ended === 'limit' && <p className="mt-1 text-[13px] text-dim">Cut off at the {out.length}-token limit.</p>}
+      {!trace.source && !trace.given && <p className="mt-1 text-[13px] text-sample">Not checked against any source. It may be wrong.</p>}
+      </div>
+      {trace.source && (
+        <aside className="border-l border-signal pl-3 text-[13px] max-md:mt-3">
+          <p className="text-soft">The AI read this first. If the two disagree, trust this one: <a className="text-signal underline" href={trace.source.url} target="_blank" rel="noreferrer">{trace.source.title}, Wikipedia</a></p>
+          <p className="mt-1">{trace.source.text}</p>
+        </aside>
+      )}
     </div>
   )
 }
@@ -53,6 +62,7 @@ export function Stage() {
             <button key={v} aria-pressed={view === v} onClick={() => setView(v)} className={`border bg-ink px-2.5 py-1 text-sm uppercase ${view === v ? 'border-signal text-signal' : 'border-line text-soft hover:text-text'}`}>{v}</button>
           ))}</div>}
         </div>
+        {gl && view === '3d' && <PictureCredit />}
       </div>
       <Tour />
       {(tour === null || tour === 4) && <Answer generated={f.generated} />}

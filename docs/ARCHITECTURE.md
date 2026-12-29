@@ -21,7 +21,7 @@ Ready-made browser exports return only output scores. `model/build.py` writes th
 - `animations/schedule.ts` maps a time to a picture, so pause, replay and scrubbing agree.
 - `visualization/layout.ts` folds 30 blocks into three tiers and turns recorded values into brightness.
 
-Generation takes the most likely token, unless it would repeat three tokens in a row that already appeared. Then the next best is used and the app says so. The same question gives the same answer.
+Generation takes the most likely token, unless it would repeat eight tokens in a row that already appeared. Then the next best is used and the app says so. The same question gives the same answer.
 
 One model is active per page load, because the geometry depends on its size. Switching saves the choice and reloads.
 

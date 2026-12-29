@@ -4,7 +4,7 @@ import { useStore } from '../services/store'
 import { STAGES } from '../services/trace'
 
 export function Sidebar() {
-  const { segments, sessions, goTo, ask, clearSessions, status, block, wiki, lite, simple, setOption } = useStore()
+  const { segments, sessions, goTo, ask, clearSessions, status, block, facts, photos, lite, simple, setOption } = useStore()
   const { stage } = useFrameState()
   const idle = status.kind === 'idle'
   return (
@@ -18,10 +18,11 @@ export function Sidebar() {
       </section>
       <section className="grid gap-2 border-b border-line p-4 text-sm">
         <h2 className="font-semibold">Options</h2>
-        {([['simple', simple, 'Simple words', ''], ['wiki', wiki, 'Use Wikipedia', 'Sends the main words of your question to Wikipedia and gives the AI a short passage to read.'], ['lite', lite, 'Light mode', 'For phones and older laptops: 2D view and shorter answers.']] as const).map(([k, on, name, note]) => (
+        {([['simple', simple, 'Simple words', ''], ['facts', facts, 'Check facts on Wikipedia', 'Gives the AI a short passage to read before it answers.'], ['photos', photos, 'Show pictures', 'Pictures of your topic in the 3D view. Off in light mode.'], ['lite', lite, 'Light mode', 'For phones and older laptops: 2D view and shorter answers.']] as const).map(([k, on, name, note]) => (
           <label key={k} className="flex cursor-pointer items-start gap-2.5"><input type="checkbox" className="mt-1 accent-signal" checked={on} onChange={(e) => setOption(k, e.target.checked)} />
             <span>{name}{note && <span className="block text-[13px] text-soft">{note}</span>}</span></label>
         ))}
+        <p className="text-[13px] text-dim">Facts and pictures send the main words of your question to Wikipedia and Openverse. Turn both off to keep questions on your device.</p>
       </section>
       <nav aria-label="Processing stages" className="border-b border-line py-3">
         <h2 className="px-4 pb-1.5 text-sm font-semibold">Pipeline</h2>

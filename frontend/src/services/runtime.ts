@@ -13,11 +13,12 @@ export interface Sink {
 }
 export class TooLong extends Error {}
 
-/** Would adding `next` repeat three tokens in a row that already appeared? */
+const LOOP = 8
+/** Would adding `next` repeat a run of tokens that already appeared? Eight is a phrase: shorter runs also catch long names. */
 export function repeats(out: number[], next: number): boolean {
-  const n = out.length
-  if (n < 3) return false
-  for (let i = 0; i + 2 < n; i++) if (out[i] === out[n - 2] && out[i + 1] === out[n - 1] && out[i + 2] === next) return true
+  const tail = [...out.slice(-(LOOP - 1)), next]
+  if (tail.length < LOOP) return false
+  for (let i = 0; i + LOOP <= out.length; i++) if (tail.every((t, k) => out[i + k] === t)) return true
   return false
 }
 

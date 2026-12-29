@@ -26,7 +26,8 @@ The number of blocks never changes, because every question goes through all of t
 - The model does not know its name by itself. When you greet it or ask who it is, the app adds a short introduction and writes the first words of the reply, “I am AI X-Ray”. The model writes the rest, and the app says so under the answer. You can read it under Tokenization, “Show the wrapper”.
 - These models are tiny. Expect wrong facts and weak arithmetic.
 - Answers stop at 150 tokens, or 60 in light mode.
-- Wikipedia lookup takes the first search result, which can be the wrong article, and a small model can misread it.
+- Factual questions are looked up on Wikipedia. It takes the first search result, which can be the wrong article, and a small model can misread it, so the passage is shown beside the answer.
+- Pictures in the 3D view come from Wikipedia and Openverse under open licences. They illustrate the topic. The model reads only text.
 - Early guesses are read by applying the output layer early (the "logit lens"). They are a useful view, not the model's reasoning.
 
 ## Run it locally
@@ -46,6 +47,6 @@ To work on the interface offline, add `--random` to the build command. It makes 
 
 ## Privacy and secrets
 
-Questions stay in the browser, unless you turn on Wikipedia lookup. That sends the main words of the question to Wikipedia. The repository holds no keys or passwords, and `.gitignore` blocks `.env` files and model weights.
+The model runs in the browser. The fact lookup and pictures, on by default, send the main words of the question to Wikipedia and Openverse. Turn both off and questions never leave the device. The repository holds no keys or passwords, and `.gitignore` blocks `.env` files and model weights.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.

@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { useShallow } from 'zustand/react/shallow'
 import { frameAt } from '../animations/schedule'
 import { MODEL } from '../services/models'
+import { currentPicture } from './picture'
 import { useStore } from '../services/store'
 import { chosen, guesses, label as tokenLabel, type Trace } from '../services/trace'
 import { BLOCK, blockDepth, buildLayout, D_EMBED, D_END, PER_TIER, place, rowZ, shownPositions, tierOf, TIER, values, type Layout } from './layout'
@@ -183,6 +184,8 @@ const TIERS = Math.ceil(MODEL.layers / PER_TIER)
 const CENTER: [number, number] = [(PER_TIER * BLOCK - 3) / 2, (-(TIERS - 1) * TIER) / 2 + 0.7]
 
 function CameraRig() {
+  // Leaves headroom above the first row for pictures.
+  const pictured = useStore((s) => s.pictures.length > 0)
   const block = useStore((s) => s.block)
   const { camera, size, invalidate } = useThree()
   const controls = useRef<any>(null)
@@ -190,14 +193,14 @@ function CameraRig() {
   const aspect = size.width / size.height
   useEffect(() => {
     const whole = block === null
-    const [bx, by] = whole ? CENTER : place(blockDepth(block) + 0.85, block)
+    const [bx, by] = whole ? [CENTER[0], CENTER[1] + (pictured ? 1.9 : 0)] : place(blockDepth(block) + 0.85, block)
     const tan = 2 * Math.tan((35 * Math.PI) / 360)
-    const [w, h] = whole ? [PER_TIER * BLOCK + 8.5, TIERS * TIER + 3.4] : [5.4, 4.2]
+    const [w, h] = whole ? [PER_TIER * BLOCK + 8.5, TIERS * TIER + (pictured ? 7.2 : 3.4)] : [5.4, 4.2]
     const dist = Math.max(w / (tan * aspect), h / tan) + 2
     const t = new THREE.Vector3(bx, by, 0)
     goal.current = { t, p: t.clone().addScaledVector(new THREE.Vector3(-0.3, 0.42, 1).normalize(), dist) }
     invalidate()
-  }, [block, aspect, invalidate])
+  }, [block, aspect, pictured, invalidate])
   useFrame((_, dt) => {
     const g = goal.current
     if (!g || !controls.current) return
@@ -209,6 +212,55 @@ function CameraRig() {
     else invalidate()
   })
   return <OrbitControls ref={controls} makeDefault enableDamping minDistance={3} maxDistance={90} onStart={() => { goal.current = null }} />
+}
+
+/** The topic picture floating above the block the signal has reached. */
+function FloatingPicture() {
+  const pictures = useStore((s) => s.pictures)
+  const sprite = useRef<THREE.Sprite>(null)
+  const invalidate = useThree((s) => s.invalidate)
+  const maps = useMemo(() => pictures.map(({ image }) => {
+    const H = 300
+    const W = Math.round(H * Math.min(1.6, Math.max(0.7, image.width / image.height)))
+    const c = document.createElement('canvas')
+    c.width = W; c.height = H
+    const ctx = c.getContext('2d')!
+    const k = Math.max(W / image.width, H / image.height)
+    ctx.drawImage(image, (W - image.width * k) / 2, (H - image.height * k) / 3, image.width * k, image.height * k)
+    ctx.strokeStyle = '#38bdf0'
+    ctx.lineWidth = 6
+    ctx.strokeRect(3, 3, W - 6, H - 6)
+    const map = new THREE.CanvasTexture(c)
+    map.colorSpace = THREE.SRGBColorSpace
+    return { map, ratio: W / H }
+  }), [pictures])
+  useEffect(() => () => maps.forEach((m) => m.map.dispose()), [maps])
+  useEffect(() => {
+    const sync = () => {
+      const o = sprite.current
+      if (!o) return
+      const now = currentPicture(useStore.getState())
+      const m = now && maps[now.index]
+      o.visible = !!m
+      if (now && m) {
+        const material = o.material as THREE.SpriteMaterial
+        if (material.map !== m.map) { material.map = m.map; material.needsUpdate = true }
+        const [x, y] = place(now.depth, now.layer)
+        const size = (y === 0 ? 3.2 : 3.7) * now.pop
+        o.position.set(x, y + 2.5, rowZ(0, 8))
+        o.scale.set(size * m.ratio, size, 1)
+        material.opacity = now.fade
+      }
+      invalidate()
+    }
+    sync()
+    return useStore.subscribe(sync)
+  }, [maps, invalidate])
+  return (
+    <sprite ref={sprite} visible={false} center={[0.5, 0] as unknown as THREE.Vector2} raycast={() => null} renderOrder={5}>
+      <spriteMaterial depthTest={false} transparent />
+    </sprite>
+  )
 }
 
 /** Text drawn to a sprite: constant size on screen, no font download, no DOM nodes over the canvas. */
@@ -287,6 +339,7 @@ export function NetworkScene() {
       <CameraRig />
       <Net layout={layout} uniforms={uniforms} trace={trace} pass={pass} interactive />
       <Labels trace={trace} pass={pass} rows={rows} />
+      <FloatingPicture />
     </Canvas>
   )
 }

@@ -6,7 +6,8 @@ import type { FromWorker, ToWorker } from './model.worker'
 import { MAX_NEW, MAX_NEW_LITE, MODEL } from './models'
 import { loadSessions, saveSessions, type Session } from './sessions'
 import type { StageId, Trace } from './trace'
-import { lookUp, type Source } from './wiki'
+import { findPictures, type Picture } from './pictures'
+import { hasTopic, isFactual, lookUp, type Page, type Source } from './wiki'
 
 export type Status = { kind: 'idle' } | { kind: 'loading'; share: number } | { kind: 'preparing' } | { kind: 'searching' } | { kind: 'reading' } | { kind: 'writing' }
 interface State {
@@ -23,7 +24,11 @@ interface State {
   view: '3d' | '2d'
   sessions: Session[]
   simple: boolean
-  wiki: boolean
+  /** Look facts up on Wikipedia. */
+  facts: boolean
+  /** Float pictures of the topic in the 3D view. */
+  photos: boolean
+  pictures: Picture[]
   lite: boolean
   /** Tour step, or null when closed. */
   tour: number | null
@@ -35,7 +40,7 @@ interface State {
   goTo(stage: StageId): void
   openBlock(b: number | null, head?: number | null, pos?: number | null): void
   setView(v: '3d' | '2d'): void
-  setOption(key: 'simple' | 'wiki' | 'lite', on: boolean): void
+  setOption(key: 'simple' | 'facts' | 'photos' | 'lite', on: boolean): void
   setTour(step: number | null): void
   loadExample(): Promise<void>
   clearSessions(): void
@@ -48,6 +53,7 @@ const ERRORS = {
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 let worker: Worker | null = null
 let loaded = false
+let run = 0
 /** Set VITE_MODEL_HOST at build time to serve the model files from somewhere else. */
 const modelBase = () => new URL(`${MODEL.id}/`, import.meta.env.VITE_MODEL_HOST || new URL('model/', new URL(import.meta.env.BASE_URL, location.href.split('#')[0]))).href
 
@@ -85,18 +91,22 @@ export const useStore = create<State>((set, get) => {
   const lite = saved('lite', isLite())
   return {
     trace: null, segments: [], playhead: 0, playing: false, status: { kind: 'idle' }, error: null, ...closed,
-    view: lite ? '2d' : '3d', sessions: loadSessions(), simple: saved('simple', true), wiki: saved('wiki', false), lite, tour: null,
+    view: lite ? '2d' : '3d', sessions: loadSessions(), simple: saved('simple', true), facts: saved('facts', true), photos: saved('photos', true), pictures: [], lite, tour: null,
     async ask(q) {
       if (!q.trim() || get().status.kind !== 'idle') return
       question = q.trim()
       source = null
-      set({ error: null, playing: false, tour: null })
-      if (get().wiki) {
+      const asked = ++run
+      set({ error: null, playing: false, tour: null, pictures: [] })
+      const { facts, photos, lite } = get()
+      const pictured = photos && !lite && hasTopic(question)
+      if ((facts && isFactual(question)) || pictured) {
         set({ status: { kind: 'searching' } })
-        try {
-          source = await lookUp(question)
-          if (!source) set({ error: 'Wikipedia had no match, so the model is answering on its own.' })
-        } catch { set({ error: 'Wikipedia could not be reached, so the model is answering on its own.' }) }
+        let page: Page | null = null
+        try { page = await lookUp(question) } catch { if (facts) set({ error: 'Wikipedia could not be reached, so the model is answering on its own.' }) }
+        if (page && facts && isFactual(question)) source = { title: page.title, url: page.url, text: page.text }
+        // Pictures arrive whenever they are ready. The answer never waits for them.
+        if (pictured) void findPictures(question, page).then((pictures) => { if (asked === run) set({ pictures }) })
       }
       set({ status: loaded ? { kind: 'reading' } : { kind: 'loading', share: 0 } })
       if (!worker) {
