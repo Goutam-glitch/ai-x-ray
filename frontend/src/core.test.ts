@@ -141,6 +141,14 @@ describe.runIf(real)('the real model', () => {
     expect(mean((i) => Math.abs(x[i] - y[i]))).toBeGreaterThan(0.02)
     expect(changed).toBeGreaterThan(MODEL.layers / 4)
   }, 120_000)
+  it('knows its name, and does not bring it up otherwise', async () => {
+    for (const q of ['whats your name', 'What is your name?', 'who are you', 'hi, what should I call you?']) {
+      const t = await run(q, Infinity, 40)
+      console.log(`name check: ${q} -> ${t.answer}`)
+      expect(t.answer).toContain('X-Ray')
+    }
+    for (const q of ['What is the capital of France?', 'Write one sentence about dogs.']) expect((await run(q, Infinity, 40)).answer).not.toContain('X-Ray')
+  }, 300_000)
   it('finishes real answers', async () => {
     for (const c of cases) {
       const t = await run(c.question, Infinity, 60)

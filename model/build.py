@@ -23,7 +23,9 @@ PROMPTS = ["What is your name?", "What is the capital of France?", "Why is the s
 
 
 def chat(q):
-    return ("<|im_start|>system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face<|im_end|>\n"
+    # Must match BEFORE and AFTER in frontend/src/services/runtime.ts.
+    return ("<|im_start|>system\nYou are AI X-Ray, a helpful AI assistant that shows people how AI works.<|im_end|>\n"
+            "<|im_start|>user\nWho are you?<|im_end|>\n<|im_start|>assistant\nMy name is AI X-Ray. I am a small AI model that shows how AI works.<|im_end|>\n"
             f"<|im_start|>user\n{q}<|im_end|>\n<|im_start|>assistant\n")
 
 

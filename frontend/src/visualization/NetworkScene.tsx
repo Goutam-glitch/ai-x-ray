@@ -248,7 +248,8 @@ function Labels({ trace, pass, rows }: { trace: Trace | null; pass: number; rows
   const p = trace?.passes[pass]
   const final = p ? chosen(p).id : -1
   const [block, openBlock] = useStore(useShallow((s) => [s.block, s.openBlock]))
-  const narrow = useThree((s) => s.size.width < 620)
+  const width = useThree((s) => s.size.width)
+  const narrow = width < 620
   const back = rowZ(0, rows)
   const pos = trace?.passes[pass] ? shownPositions(trace, pass) : []
   const at = block === null ? [-2.6, 0] : [place(blockDepth(block), block)[0] - 0.2, place(0, block)[1]]
@@ -262,10 +263,10 @@ function Labels({ trace, pass, rows }: { trace: Trace | null; pass: number; rows
         <Label key={l} at={[place(blockDepth(l) + 0.9, l)[0], -tierOf(l) * TIER + 1.35, back]} align={0.5} color={block === l ? '#38bdf0' : '#a9b3ba'}
           text={block === null ? `${l + 1}` : `Block ${l + 1}`} onClick={() => openBlock(l)} />
       ))}
-      {p && !narrow && Array.from({ length: Math.max(0, reached) }, (_, l) => {
+      {p && width >= 420 && Array.from({ length: Math.max(0, reached) }, (_, l) => {
         if (block !== null && Math.abs(l - block) > 1) return null
         const g = guesses(p, l + 1)[0]
-        return <Label key={`g${l}`} at={[place(blockDepth(l) + 0.9, l)[0], -tierOf(l) * TIER + 1.35 + (block === null ? 0.5 : 0.22), back]} align={0.5}
+        return <Label key={`g${l}`} at={[place(blockDepth(l) + 0.9, l)[0], -tierOf(l) * TIER + 1.35 + (block !== null ? 0.22 : 0.5 + (width < 900 ? (l % 2) * 0.4 : 0)), back]} align={0.5}
           color={g.id === final ? '#38bdf0' : '#e9edef'} text={tokenLabel(g).replace(/^·/, '').slice(0, block === null ? 7 : 14) || '·'} onClick={() => openBlock(l)} />
       })}
       {block === null && !narrow && <Label at={[place(D_END, MODEL.layers)[0] + 0.3, -(TIERS - 1) * TIER + 1.35, rowZ(rows - 1, rows)]} align={0.5} color="#a9b3ba" text="Output" />}
