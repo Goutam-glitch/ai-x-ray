@@ -21,12 +21,19 @@ export function repeats(out: number[], next: number): boolean {
   return false
 }
 
+/** Text placed before a normal question: the wrapper the model was trained with. Keep in step with chat() in model/build.py. */
+const BEFORE = '<|im_start|>system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face<|im_end|>\n<|im_start|>user\n'
 /**
- * Text placed before every question. Small models often ignore an instruction about their name,
- * so one sample exchange shows them. Keep in step with chat() in model/build.py.
+ * Used only when someone greets the AI or asks about it. Small models invent a name when merely told theirs,
+ * so this shows sample replies. Using it for every question makes the name leak into unrelated answers.
  */
-const BEFORE = '<|im_start|>system\nYou are AI X-Ray, a helpful AI assistant that shows people how AI works.<|im_end|>\n'
-  + '<|im_start|>user\nWho are you?<|im_end|>\n<|im_start|>assistant\nI am AI X-Ray, a small AI model that shows how AI works.<|im_end|>\n<|im_start|>user\n'
+const INTRO = '<|im_start|>system\nYou are AI X-Ray, a helpful AI assistant that shows people how AI works.<|im_end|>\n'
+  + '<|im_start|>user\nwho are you<|im_end|>\n<|im_start|>assistant\nI am AI X-Ray. I show people how AI works.<|im_end|>\n'
+  + '<|im_start|>user\ntell me about yourself<|im_end|>\n<|im_start|>assistant\nI am AI X-Ray, a small AI model. I run in your browser and show people how AI works.<|im_end|>\n'
+  + '<|im_start|>user\n'
+export function isAboutAI(q: string): boolean {
+  return /\b(your|ur) name\b|\b(who|what)('?s|\s+is|\s+are|\s+r)\s+(you|u)\b|\b(about|introduce|describe) (yourself|urself)\b|\bcall (you|u)\b|\bwho (made|created|built|trained|developed) (you|u)\b|^\s*are you\b|^\s*(hi+|hello|hey+|namaste)\b[\s\w!.,]{0,12}$/i.test(q)
+}
 const AFTER = '<|im_end|>\n<|im_start|>assistant\n'
 
 /** Tokenizer, model and the generation loop. No browser APIs, so the tests run the same code. */
@@ -40,7 +47,7 @@ export class Runtime {
   encode(s: string): number[] { return Array.from(this.tok.encode(s, { add_special_tokens: false }).ids, Number) }
   decode(ids: number[], skip = false): string { return this.tok.decode(ids, { skip_special_tokens: skip, clean_up_tokenization_spaces: false }) }
   prompt(question: string, source: Source | null = null) {
-    const a = this.encode(BEFORE + (source ? `Use this text to answer.\n${source.text}\n\nQuestion: ` : '')), q = this.encode(question), b = this.encode(AFTER)
+    const a = this.encode((!source && isAboutAI(question) ? INTRO : BEFORE) + (source ? `Use this text to answer.\n${source.text}\n\nQuestion: ` : '')), q = this.encode(question), b = this.encode(AFTER)
     return { ids: [...a, ...q, ...b], asked: [a.length, a.length + q.length] as [number, number] }
   }
 

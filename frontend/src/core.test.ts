@@ -4,7 +4,7 @@ import * as ort from 'onnxruntime-web/wasm'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { buildSchedule, duration, frameAt } from './animations/schedule'
 import { MAX_NEW, MODEL } from './services/models'
-import { repeats, Runtime, TooLong } from './services/runtime'
+import { isAboutAI, repeats, Runtime, TooLong } from './services/runtime'
 import { trim } from './services/wiki'
 import { attention, chosen, guesses, passOf, readingPos, settledAt, updates, type Trace } from './services/trace'
 import { blockDepth, buildLayout, MAX_ROWS, OFF, opAt, shownPositions, values } from './visualization/layout'
@@ -87,6 +87,10 @@ describe('input handling', () => {
   }, 60_000)
 })
 describe('helpers', () => {
+  it('knows when a question is about the AI itself', () => {
+    for (const q of ['whats your name', "what's ur name?", 'who are you', 'Who r u', 'tell me about yourself', 'who made you', 'hi', 'hello bro', 'are you chatgpt']) expect([q, isAboutAI(q)]).toEqual([q, true])
+    for (const q of ['who is the president of india', 'what is python', 'hi how do plants make food', 'What is the capital of France?', 'what are your thoughts on cricket']) expect([q, isAboutAI(q)]).toEqual([q, false])
+  })
   it('spots a phrase that is about to repeat', () => {
     expect(repeats([1, 2, 3, 9, 1, 2], 3)).toBe(true)
     expect(repeats([1, 2, 3, 9, 1, 2], 4)).toBe(false)
@@ -108,7 +112,7 @@ describe('layout', () => {
 })
 describe.runIf(real)('the real model', () => {
   const cases: { question: string; ids: number[]; reference: number[]; text: string }[] = real ? JSON.parse(fs.readFileSync(path.resolve(`../model/reference-${MODEL.id}.json`), 'utf8')) : []
-  it('tokenizes exactly like the original', () => { for (const c of cases) expect(rt.prompt(c.question).ids).toEqual(c.ids) })
+  it('tokenizes exactly like the original', () => { for (const c of cases) if (!isAboutAI(c.question)) expect(rt.prompt(c.question).ids).toEqual(c.ids) })
   it('agrees with the original word by word', async () => {
     // Follow the original's own answer and ask the browser model for the next token at every step.
     const ints = (v: number[]) => new ort.Tensor('int64', BigInt64Array.from(v, BigInt), [v.length])
@@ -142,12 +146,12 @@ describe.runIf(real)('the real model', () => {
     expect(changed).toBeGreaterThan(MODEL.layers / 4)
   }, 120_000)
   it('knows its name, and does not bring it up otherwise', async () => {
-    for (const q of ['whats your name', 'What is your name?', 'who are you', 'hi, what should I call you?']) {
+    for (const q of ['whats your name', 'What is your name?', 'who are you', 'tell me about yourself']) {
       const t = await run(q, Infinity, 40)
       console.log(`name check: ${q} -> ${t.answer}`)
       expect(t.answer).toContain('X-Ray')
     }
-    for (const q of ['What is the capital of France?', 'Write one sentence about dogs.']) expect((await run(q, Infinity, 40)).answer).not.toContain('X-Ray')
+    for (const q of ['What is the capital of France?', 'Write one sentence about dogs.', 'who is the president of india']) expect((await run(q, Infinity, 40)).answer).not.toContain('X-Ray')
   }, 300_000)
   it('finishes real answers', async () => {
     for (const c of cases) {
