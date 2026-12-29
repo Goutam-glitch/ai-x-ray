@@ -18,7 +18,7 @@ let rt: Runtime
 let session: ort.InferenceSession
 
 async function run(question: string, stopAfter = Infinity, limit = MAX_NEW): Promise<Trace> {
-  const t: Trace = { id: 'x', question, createdAt: 0, tokenizeMs: 0, tokens: [], promptLength: 0, asked: [0, 0], emb: new Float32Array(), passes: [], answer: '', ended: null, source: null }
+  const t: Trace = { id: 'x', question, createdAt: 0, tokenizeMs: 0, tokens: [], promptLength: 0, asked: [0, 0], emb: new Float32Array(), passes: [], answer: '', given: '', ended: null, source: null }
   t.ended = await rt.run(question, {
     start: (s) => Object.assign(t, s),
     pass: (p, token, answer) => { t.passes.push(p); if (token) t.tokens.push(token); t.answer = answer },
@@ -87,6 +87,11 @@ describe('input handling', () => {
   }, 60_000)
 })
 describe('helpers', () => {
+  it('always gives its name when asked, whatever the model does', async () => {
+    for (const q of ['whats your name', 'who are you', 'tell me about yourself']) expect((await run(q, 2)).answer.startsWith('I am AI X-Ray')).toBe(true)
+    expect((await run('hi', 2)).answer.startsWith('Hello! I am AI X-Ray')).toBe(true)
+    expect((await run('What is the capital of France?', 1)).given).toBe('')
+  }, 60_000)
   it('knows when a question is about the AI itself', () => {
     for (const q of ['whats your name', "what's ur name?", 'who are you', 'Who r u', 'tell me about yourself', 'who made you', 'hi', 'hello bro', 'are you chatgpt']) expect([q, isAboutAI(q)]).toEqual([q, true])
     for (const q of ['who is the president of india', 'what is python', 'hi how do plants make food', 'What is the capital of France?', 'what are your thoughts on cricket']) expect([q, isAboutAI(q)]).toEqual([q, false])
@@ -146,7 +151,7 @@ describe.runIf(real)('the real model', () => {
     expect(changed).toBeGreaterThan(MODEL.layers / 4)
   }, 120_000)
   it('knows its name, and does not bring it up otherwise', async () => {
-    for (const q of ['whats your name', 'What is your name?', 'who are you', 'hi, what should I call you?']) {
+    for (const q of ['whats your name', 'What is your name?', 'who are you', 'tell me about yourself', 'hi']) {
       const t = await run(q, Infinity, 40)
       console.log(`name check: ${q} -> ${t.answer}`)
       expect(t.answer).toContain('X-Ray')

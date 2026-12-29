@@ -23,7 +23,7 @@ The number of blocks never changes, because every question goes through all of t
 ## Limits
 
 - The first question downloads 136 MB (or 364 MB for the larger model), then the browser caches it. Light mode turns on by itself for phones and low-memory machines, but some may still fail.
-- The model does not know its name by itself. When you greet it or ask who it is, the app adds a short introduction as AI X-Ray before your question. You can read it under Tokenization, “Show the wrapper”.
+- The model does not know its name by itself. When you greet it or ask who it is, the app adds a short introduction and writes the first words of the reply, “I am AI X-Ray”. The model writes the rest, and the app says so under the answer. You can read it under Tokenization, “Show the wrapper”.
 - These models are tiny. Expect wrong facts and weak arithmetic.
 - Answers stop at 150 tokens, or 60 in light mode.
 - Wikipedia lookup takes the first search result, which can be the wrong article, and a small model can misread it.

@@ -14,7 +14,7 @@ it('records the example run', async () => {
   const bytes = Buffer.concat(json('manifest.json').parts.map((p: string) => fs.readFileSync(dir + p)))
   const rt = new Runtime(ort, await ort.InferenceSession.create(new Uint8Array(bytes)), json('tokenizer.json'), json('tokenizer_config.json'))
   const question = 'What is the capital of France?'
-  const t: Trace = { id: 'example', question, createdAt: Date.now(), tokenizeMs: 0, tokens: [], promptLength: 0, asked: [0, 0], emb: new Float32Array(), passes: [], answer: '', ended: null, source: null, example: true }
+  const t: Trace = { id: 'example', question, createdAt: Date.now(), tokenizeMs: 0, tokens: [], promptLength: 0, asked: [0, 0], emb: new Float32Array(), passes: [], answer: '', given: '', ended: null, source: null, example: true }
   t.ended = await rt.run(question, { start: (s) => Object.assign(t, s), pass: (p, token, answer) => { t.passes.push(p); if (token) t.tokens.push(token); t.answer = answer }, stopped: () => false }, null, 40)
   const file = pack(t)
   const back = unpack(file.slice().buffer)

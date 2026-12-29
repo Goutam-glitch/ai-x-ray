@@ -59,7 +59,7 @@ function StageData({ stage, trace, shown, pass, generated }: { stage: StageId; t
     case 'tokens': return (
       <div className="grid gap-3"><Tokens tokens={trace.tokens.slice(...trace.asked)} shown={shown} />
         <Rows items={[['Your tokens', trace.asked[1] - trace.asked[0]], ['With chat wrapper', trace.promptLength], ['Time taken', `${trace.tokenizeMs.toFixed(1)} ms`], ['Vocabulary', m.vocab.toLocaleString('en')]]} />
-        <details className="text-sm text-soft"><summary>Show the wrapper</summary><p className="my-2">These extra tokens go around every question. They tell the model how to reply. When you ask who it is, they also tell it its name.</p><Tokens tokens={trace.tokens.slice(0, trace.promptLength)} /></details></div>
+        <details className="text-sm text-soft"><summary>Show the wrapper</summary><p className="my-2">These extra tokens go around every question. They tell the model how to reply. When you ask who it is, they also give it its name and the start of its reply.</p><Tokens tokens={trace.tokens.slice(0, trace.promptLength)} /></details></div>
     )
     case 'embeddings': return <Vector key={trace.id} trace={trace} />
     case 'transformer': return <Rows items={[['Blocks', m.layers], ['Heads per block', m.heads], ['Vector size', m.hidden], ['Feed-forward units', m.ffn.toLocaleString('en')], ['Parameters', m.params], ['First pass', `${Math.round(trace.passes[0].ms)} ms`]]} />

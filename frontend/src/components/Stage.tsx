@@ -25,7 +25,8 @@ function Answer({ generated }: { generated: number }) {
   return (
     <div className="max-h-32 shrink-0 overflow-y-auto border-t border-line bg-ink px-4 py-3">
       <p className="text-[13px] text-dim">{trace.example ? 'Example, recorded earlier with this same model: ' : ''}{trace.question}</p>
-      <p className="mt-1 whitespace-pre-wrap">{live ? trace.answer : out.map((t, i) => <span key={i} className={i < generated ? '' : 'text-dim'}>{t.text}</span>)}</p>
+      <p className="mt-1 whitespace-pre-wrap">{live ? trace.answer : <>{trace.given}{out.map((t, i) => <span key={i} className={i < generated ? '' : 'text-dim'}>{t.text}</span>)}</>}</p>
+      {trace.given && <p className="mt-1 text-[13px] text-dim">The app wrote “{trace.given}”. The model wrote the rest.</p>}
       {trace.source && <p className="mt-1 text-[13px] text-soft">Given to the AI to read: <a className="text-signal underline" href={trace.source.url} target="_blank" rel="noreferrer">{trace.source.title}, Wikipedia</a></p>}
       {trace.ended === 'limit' && <p className="mt-1 text-[13px] text-dim">Cut off at the {out.length}-token limit.</p>}
     </div>

@@ -5,7 +5,7 @@ import type { Pass, Token } from './trace'
 import type { Source } from './wiki'
 
 type Ort = { Tensor: typeof OrtTensor }
-export type Started = { tokens: Token[]; promptLength: number; asked: [number, number]; tokenizeMs: number; emb: Float32Array }
+export type Started = { tokens: Token[]; promptLength: number; asked: [number, number]; tokenizeMs: number; emb: Float32Array; given: string }
 export interface Sink {
   start(s: Started): void
   pass(p: Pass, token: Token | null, answer: string): void
@@ -25,13 +25,18 @@ export function repeats(out: number[], next: number): boolean {
 const BEFORE = '<|im_start|>system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face<|im_end|>\n<|im_start|>user\n'
 /**
  * Used only when someone greets the AI or asks about it. Small models invent a name when merely told theirs,
- * so this shows sample replies. Using it for every question makes the name leak into unrelated answers.
+ * and which name differs between computers, so sample replies are not enough: the app also writes the start of
+ * the reply (see opening) and the model continues it. Using it for every question makes the name leak into unrelated answers.
  */
 const INTRO = '<|im_start|>system\nYou are AI X-Ray, a helpful AI assistant that shows people how AI works.<|im_end|>\n'
   + '<|im_start|>user\nwho are you<|im_end|>\n<|im_start|>assistant\nI am AI X-Ray. I show people how AI works.<|im_end|>\n'
   + '<|im_start|>user\n'
 export function isAboutAI(q: string): boolean {
   return /\b(your|ur) name\b|\b(who|what)('?s|\s+is|\s+are|\s+r)\s+(you|u)\b|\b(about|introduce|describe) (yourself|urself)\b|\bcall (you|u)\b|\bwho (made|created|built|trained|developed) (you|u)\b|^\s*are you\b|^\s*(hi+|hello|hey+|namaste)\b[\s\w!.,]{0,12}$/i.test(q)
+}
+/** The first words of a reply about the AI itself, written by the app. */
+export function opening(q: string): string {
+  return !isAboutAI(q) ? '' : /^\s*(hi+|hello|hey+|namaste)\b/i.test(q) ? 'Hello! I am AI X-Ray' : 'I am AI X-Ray'
 }
 const AFTER = '<|im_end|>\n<|im_start|>assistant\n'
 
@@ -46,14 +51,15 @@ export class Runtime {
   encode(s: string): number[] { return Array.from(this.tok.encode(s, { add_special_tokens: false }).ids, Number) }
   decode(ids: number[], skip = false): string { return this.tok.decode(ids, { skip_special_tokens: skip, clean_up_tokenization_spaces: false }) }
   prompt(question: string, source: Source | null = null) {
-    const a = this.encode((!source && isAboutAI(question) ? INTRO : BEFORE) + (source ? `Use this text to answer.\n${source.text}\n\nQuestion: ` : '')), q = this.encode(question), b = this.encode(AFTER)
-    return { ids: [...a, ...q, ...b], asked: [a.length, a.length + q.length] as [number, number] }
+    const given = source ? '' : opening(question)
+    const a = this.encode((given ? INTRO : BEFORE) + (source ? `Use this text to answer.\n${source.text}\n\nQuestion: ` : '')), q = this.encode(question), b = [...this.encode(AFTER), ...(given ? this.encode(given) : [])]
+    return { ids: [...a, ...q, ...b], asked: [a.length, a.length + q.length] as [number, number], given }
   }
 
   async run(question: string, sink: Sink, source: Source | null = null, limit = MAX_NEW): Promise<'complete' | 'limit' | 'stopped'> {
     const { ort } = this
     const t0 = performance.now()
-    const { ids, asked } = this.prompt(question, source)
+    const { ids, asked, given } = this.prompt(question, source)
     const tokenizeMs = performance.now() - t0
     if (asked[1] - asked[0] > MAX_QUESTION_TOKENS) throw new TooLong()
 
@@ -69,7 +75,7 @@ export class Runtime {
       const r = await this.session.run({ ids: ints(feed), probe, past_k: k, past_v: v })
       const ms = performance.now() - t
       k = r.k; v = r.v
-      if (from === 0) sink.start({ tokens: ids.map((id) => this.token(id)), promptLength: ids.length, asked, tokenizeMs, emb: r.emb.data as Float32Array })
+      if (from === 0) sink.start({ tokens: ids.map((id) => this.token(id)), promptLength: ids.length, asked, tokenizeMs, given, emb: r.emb.data as Float32Array })
       const lensId = r.lens_id.data as Int32Array
       const ranked = Array.from(lensId.subarray(MODEL.layers * TOP, (MODEL.layers + 1) * TOP))
       // Small models get stuck in loops. Take the best guess that does not repeat a phrase.
@@ -81,7 +87,7 @@ export class Runtime {
         from, size: feed.length, ms, attn: r.attn.data as Float32Array, resid: r.resid.data as Float32Array,
         dAttn: r.d_attn.data as Float32Array, dFfn: r.d_ffn.data as Float32Array, ffn: r.ffn.data as Float32Array,
         lensId, lensP: r.lens_p.data as Float32Array, lensText: Array.from(lensId, (id) => this.decode([id])), choice,
-      }, done ? null : this.token(next), this.decode(out, true).replace(/\uFFFD+$/, ''))
+      }, done ? null : this.token(next), given + this.decode(out, true).replace(/\uFFFD+$/, ''))
       if (done) return 'complete'
       if (out.length >= limit) return 'limit'
       if (await sink.stopped()) return 'stopped'

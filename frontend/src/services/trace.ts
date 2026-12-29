@@ -50,6 +50,8 @@ export interface Trace {
   emb: Float32Array
   passes: Pass[]
   answer: string
+  /** Start of the answer that the app wrote, not the model. Empty for normal questions. */
+  given: string
   /** null while generating */
   ended: 'complete' | 'limit' | 'stopped' | null
   source: Source | null
