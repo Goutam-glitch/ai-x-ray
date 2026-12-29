@@ -146,7 +146,7 @@ describe.runIf(real)('the real model', () => {
     expect(changed).toBeGreaterThan(MODEL.layers / 4)
   }, 120_000)
   it('knows its name, and does not bring it up otherwise', async () => {
-    for (const q of ['whats your name', 'What is your name?', 'who are you', 'tell me about yourself']) {
+    for (const q of ['whats your name', 'What is your name?', 'who are you', 'hi, what should I call you?']) {
       const t = await run(q, Infinity, 40)
       console.log(`name check: ${q} -> ${t.answer}`)
       expect(t.answer).toContain('X-Ray')

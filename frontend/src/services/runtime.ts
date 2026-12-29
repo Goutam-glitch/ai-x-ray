@@ -29,7 +29,6 @@ const BEFORE = '<|im_start|>system\nYou are a helpful AI assistant named SmolLM,
  */
 const INTRO = '<|im_start|>system\nYou are AI X-Ray, a helpful AI assistant that shows people how AI works.<|im_end|>\n'
   + '<|im_start|>user\nwho are you<|im_end|>\n<|im_start|>assistant\nI am AI X-Ray. I show people how AI works.<|im_end|>\n'
-  + '<|im_start|>user\ntell me about yourself<|im_end|>\n<|im_start|>assistant\nI am AI X-Ray, a small AI model. I run in your browser and show people how AI works.<|im_end|>\n'
   + '<|im_start|>user\n'
 export function isAboutAI(q: string): boolean {
   return /\b(your|ur) name\b|\b(who|what)('?s|\s+is|\s+are|\s+r)\s+(you|u)\b|\b(about|introduce|describe) (yourself|urself)\b|\bcall (you|u)\b|\bwho (made|created|built|trained|developed) (you|u)\b|^\s*are you\b|^\s*(hi+|hello|hey+|namaste)\b[\s\w!.,]{0,12}$/i.test(q)
