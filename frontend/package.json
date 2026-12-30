@@ -9,7 +9,8 @@
     "test": "vitest run src",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "example": "vitest run --config scripts/vitest.config.ts"
+    "example": "vitest run --config scripts/vitest.config.ts example",
+    "score": "vitest run --config scripts/vitest.config.ts questions"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^6.0.0",

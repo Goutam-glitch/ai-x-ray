@@ -23,7 +23,9 @@ export const isFactual = (q: string) => hasTopic(q) && !/^\s*(please\s+)?(can yo
 
 type Hit = { index: number; title: string; fullurl: string; extract?: string; categories?: unknown[]; pageprops?: { disambiguation?: string } }
 const query = async (params: Record<string, string>) => {
-  const r = await fetch(`https://en.wikipedia.org/w/api.php?${new URLSearchParams({ action: 'query', format: 'json', origin: '*', redirects: '1', explaintext: '1', ...params })}`, { signal: AbortSignal.timeout(8000) })
+  const url = `https://en.wikipedia.org/w/api.php?${new URLSearchParams({ action: 'query', format: 'json', origin: '*', redirects: '1', explaintext: '1', ...params })}`
+  const go = () => fetch(url, { signal: AbortSignal.timeout(7000) })
+  const r = await go().catch(go)
   if (!r.ok) throw new Error(String(r.status))
   return Object.values(((await r.json()).query?.pages ?? {}) as Record<string, Hit>)
 }
@@ -100,10 +102,13 @@ export function passage(article: string, question: string, title = '', max = 460
     // Words in the page title count in part, since sentences often leave the subject out.
     const cover = words.reduce((a, w) => a + (contains(t, w) ? 1 : contains(name, w) ? 0.75 : 0), 0) / Math.max(1, words.length)
     const cue = cues.length ? cues.filter((c) => c.test(s)).length / cues.length : 0
-    const count = counted && new RegExp(`\\b\\d[\\d,]*\\s+(\\w+\\s+){0,2}${stem(counted)}`, 'i').test(s) ? 1.5 : 0
-    return { s, i, cue, cover, v: cover * 3 + cue * 1.6 + count + 1 / (1 + i / 4) - (s.length > 360 ? 1 : 0) - (/\b(whether|allegedly|disputed)\b/i.test(s) ? 1.5 : 0), count }
+    const count = counted && new RegExp(`\\b(\\d[\\d,]*|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\\s+(\\w+\\s+){0,2}${stem(counted)}(s|es)?\\b`, 'i').test(s) ? 1.5 : 0
+    return { s, i, cue, cover, v: cover * 3 + cue * 1.6 + count + 1 / (1 + i / 4) - (s.length > 360 ? 1 : 0) - (/\b(whether|allegedly|disputed|fictional|novel)\b/i.test(s) ? 1.5 : 0)
+      // "Second largest" does not answer "largest", and a full date beats a year.
+      - (/\w+est\b|\bmost\b/i.test(question) && !/\bsecond|third\b/i.test(question) && /\b(second|third|fourth|fifth)[ -](\w+est|most)\b/i.test(s) ? 2 : 0)
+      + (/\bwhen\b/i.test(question) && /\b\d{1,2} (January|February|March|April|May|June|July|August|September|October|November|December) \d{4}\b/.test(s) ? 1 : 0), count }
   }
-  const ranked = list.map(rate).filter((x) => x.i === 0 || x.s.length >= 25).sort((a, b) => b.v - a.v)
+  const ranked = list.map(rate).filter((x) => x.i === 0 || x.s.length >= 15).sort((a, b) => b.v - a.v)
   const top = isSimple(question, title) ? rate(list[0], 0) : ranked[0]
   const picked = new Set([0, top.i])
   let size = [...picked].reduce((a, i) => a + list[i].length, 0)
@@ -115,7 +120,9 @@ export function passage(article: string, question: string, title = '', max = 460
   const best = trim(top.s, 360)
   // The chosen sentence must reach the model even when the opening one is long.
   const joined = [...picked].sort((a, b) => a - b).map((i) => list[i]).join(' ')
-  return { text: joined.length <= max + 200 ? joined : trim(best, max), best, score: top.v, sure: isSimple(question, title) || (top.cover >= (process ? 0.95 : 0.7) && (!cues.length || top.cue > 0) && (!counted || top.count > 0)) }
+  return { text: joined.length <= max + 200 ? joined : trim(best, max), best, score: top.v, sure: isSimple(question, title) || (counted ? top.count > 0 && top.cover >= 0.5
+    // Articles discuss many people around an invention, so a sentence alone is not proof.
+    : !/\bwho (first )?(invented|discovered)\b/i.test(question) && top.cover >= (process ? 0.95 : 0.7) && (!cues.length || top.cue > 0)) }
 }
 /** Cuts at the end of a sentence where possible. */
 export function trim(text: string, max: number): string {

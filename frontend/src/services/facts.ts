@@ -44,7 +44,7 @@ async function weather(place: string): Promise<Fact | null> {
 }
 
 // ---------- single facts from Wikidata
-type Kind = 'number' | 'date' | 'age' | 'item'
+type Kind = 'number' | 'date' | 'age' | 'item' | 'items'
 interface Ask { of: string; props: string[]; kind: Kind; say: (name: string, value: string) => string }
 const PATTERNS: [RegExp, Omit<Ask, 'of'>][] = [
   [/\bpopulation (?:of|in) (.+)|how many people (?:live )?in (.+)|^(.+?)(?:'s)? population$/i, { props: ['P1082'], kind: 'number', say: (n, v) => `The population of ${n} is ${v}.` }],
@@ -54,6 +54,8 @@ const PATTERNS: [RegExp, Omit<Ask, 'of'>][] = [
   [/\bpresident of (.+)/i, { props: ['P35'], kind: 'item', say: (n, v) => `The head of state of ${n} is ${v}.` }],
   [/\bceo of (.+)/i, { props: ['P169'], kind: 'item', say: (n, v) => `The chief executive of ${n} is ${v}.` }],
   [/\bwho (?:wrote|is the author of) (.+)|\bauthor of (.+)/i, { props: ['P50'], kind: 'item', say: (n, v) => `${n} was written by ${v}.` }],
+  [/\bwho (?:first )?(?:invented|discovered) (.+)|\b(?:inventor|discoverer) of (.+)/i, { props: ['P61'], kind: 'items', say: (n, v) => `${n}: credited to ${v}.` }],
+  [/\bwho (?:founded|started|created) (.+)|\bfounders? of (.+)/i, { props: ['P112'], kind: 'items', say: (n, v) => `${n} was founded by ${v}.` }],
   [/\bhow (?:tall|high) is (.+)|\bheight of (.+)/i, { props: ['P2048', 'P2044'], kind: 'number', say: (n, v) => `${n} is ${v} high.` }],
   [/\barea of (.+)/i, { props: ['P2046'], kind: 'number', say: (n, v) => `The area of ${n} is ${v}.` }],
   [/\bhow old is (.+)|\bage of (.+)|^(.+?)(?:'s)? age$/i, { props: ['P569'], kind: 'age', say: (n, v) => `${n} is ${v}.` }],
@@ -92,6 +94,15 @@ async function wikidata(ask: Ask, today = new Date()): Promise<Fact | null> {
   const id = page?.pageprops?.wikibase_item
   if (!id || page.pageprops!.disambiguation !== undefined || !ask.of.toLowerCase().split(' ').some((w) => w.length > 2 && page.title.toLowerCase().includes(w))) return null
   const all = (await get('https://www.wikidata.org/w/api.php', { origin: '*', format: 'json', action: 'wbgetentities', ids: id, props: 'claims' }))?.entities?.[id]?.claims as Record<string, Claim[]> | undefined
+  const named = ask.kind === 'items' ? (all?.[ask.props[0]] ?? []).filter((c) => c.rank !== 'deprecated' && c.mainsnak.datavalue).map((c) => c.mainsnak.datavalue!.value.id as string).slice(0, 6) : []
+  if (named.length) {
+    const e = (await get('https://www.wikidata.org/w/api.php', { origin: '*', format: 'json', action: 'wbgetentities', ids: named.join('|'), props: 'labels', languages: 'en' }))?.entities
+    const names = named.map((n) => e?.[n]?.labels?.en?.value).filter(Boolean) as string[]
+    if (!names.length) return null
+    const best = ask.say(page.title, names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0])
+    return { topic: page.title, source: { title: page.title, url: `https://www.wikidata.org/wiki/${id}`, site: 'Wikidata', text: best, best, exact: true } }
+  }
+  if (ask.kind === 'items') return null
   const claim = ask.props.map((p) => pickClaim(all?.[p] ?? [], ask.kind === 'number')).find(Boolean)
   if (!claim) return null
   const v = claim.mainsnak.datavalue!.value

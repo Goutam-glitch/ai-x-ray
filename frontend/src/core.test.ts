@@ -142,6 +142,8 @@ describe('helpers', () => {
     expect(f('how old is mukesh ambani')).toEqual(['mukesh ambani', 'P569'])
     expect(f('when was mahatma gandhi born?')).toEqual(['mahatma gandhi', 'P569'])
     expect(f('who wrote Wings of Fire?')).toEqual(['Wings of Fire', 'P50'])
+    expect(f('who invented the telephone')).toEqual(['telephone', 'P61'])
+    expect(f('who founded microsoft?')).toEqual(['microsoft', 'P112'])
     expect(f('how do plants make food')).toBeNull()
   })
   it('reads database values carefully', () => {
@@ -173,6 +175,12 @@ describe('helpers', () => {
     const cup = passage('The 2011 Cricket World Cup was the tenth edition. It was hosted by three countries. India won the tournament, defeating Sri Lanka by 6 wickets in the final.', 'who won the 2011 cricket world cup', '2011 Cricket World Cup')
     expect([cup.sure, cup.best]).toEqual([true, 'India won the tournament, defeating Sri Lanka by 6 wickets in the final.'])
     expect(passage('The skeleton is a frame. An adult has about 206 bones. The human body is complex.', 'how many bones are in the human body', 'Human skeleton').best).toContain('206')
+  })
+  it('is not fooled by near misses', () => {
+    expect(passage('In the 1929 novel Planetoid 127, events are identical.', 'how many planets are in the solar system', 'Fictional planets of the Solar System').sure).toBe(false)
+    expect(passage('The Solar System is the Sun and its objects. It has eight planets.', 'how many planets are in the solar system', 'Solar System').best).toBe('It has eight planets.')
+    expect(passage('Saturn is a planet and the second largest planet. Jupiter is the largest planet in the Solar System.', 'what is the largest planet', 'Planet').best).toContain('Jupiter is')
+    expect(passage('Abraham and Chain discovered that some bacteria destroy penicillin.', 'who discovered penicillin', 'History of penicillin').sure).toBe(false)
   })
   it('uses only free pictures', () => {
     const info = { mime: 'image/jpeg', width: 900, height: 600, thumburl: 'x', descriptionurl: 'y', extmetadata: { LicenseShortName: { value: 'CC BY 3.0' } } }
