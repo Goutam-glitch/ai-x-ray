@@ -268,8 +268,10 @@ function CameraRig() {
   const { camera, invalidate } = useThree()
   const controls = useRef<any>(null)
   const settled = useRef(false)
+  const size = useThree((s) => s.size)
   useEffect(() => useStore.subscribe(() => { settled.current = false }), [])
-  useFrame(({ size }, dt) => {
+  useEffect(() => { settled.current = false; invalidate() }, [size, invalidate])
+  useFrame((_, dt) => {
     const s = useStore.getState()
     if (!controls.current || !s.follow || settled.current) return
     const aspect = size.width / size.height
