@@ -27,6 +27,8 @@ The number of blocks never changes, because every question goes through all of t
 - These models are tiny. Expect wrong facts and weak arithmetic.
 - Answers stop at 150 tokens, or 60 in light mode.
 - Factual questions are looked up on Wikipedia. It takes the first search result, which can be the wrong article, and a small model can misread it, so the passage is shown beside the answer.
+- Simple sums are worked out by the app, not the model, and labelled that way.
+- Laptops start with the 360M model and phones with 135M. Settings can change that.
 - Pictures in the 3D view come from Wikipedia and Openverse under open licences. They illustrate the topic. The model reads only text.
 - Early guesses are read by applying the output layer early (the "logit lens"). They are a useful view, not the model's reasoning.
 

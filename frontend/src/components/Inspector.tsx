@@ -52,8 +52,7 @@ function StageData({ stage, trace, shown, pass, generated }: { stage: StageId; t
   const ms = trace.passes.reduce((a, p) => a + p.ms, 0)
   const later = trace.passes.slice(1)
   const rate = later.length ? (later.length * 1000) / later.reduce((a, p) => a + p.ms, 0) : null
-  const block = useStore((s) => s.block) ?? Math.floor(m.layers / 2)
-  const [near, setNear] = useState(block)
+  const near = useStore((s) => s.peek)
   switch (stage) {
     case 'input': return <Rows items={[['Characters', [...trace.question].length], ['Received', new Date(trace.createdAt).toLocaleTimeString()]]} />
     case 'tokens': return (
@@ -65,7 +64,7 @@ function StageData({ stage, trace, shown, pass, generated }: { stage: StageId; t
     case 'transformer': return <Rows items={[['Blocks', m.layers], ['Heads per block', m.heads], ['Vector size', m.hidden], ['Feed-forward units', m.ffn.toLocaleString('en')], ['Parameters', m.params], ['First pass', `${Math.round(trace.passes[0].ms)} ms`]]} />
     case 'attention': return (
       <div className="grid gap-3"><label className="flex items-center gap-3 text-sm"><span className="num w-16">Block {near + 1}</span>
-        <input type="range" className="flex-1 accent-signal" min={0} max={m.layers - 1} value={near} onChange={(e) => setNear(Number(e.target.value))} /></label>
+        <input type="range" className="flex-1 accent-signal" min={0} max={m.layers - 1} value={near} onChange={(e) => useStore.setState({ peek: Number(e.target.value) })} /></label>
         <AttentionView trace={trace} pass={pass} block={near} /></div>
     )
     case 'prediction': {

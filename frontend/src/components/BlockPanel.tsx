@@ -22,7 +22,7 @@ export function AttentionView({ trace, pass, block }: { trace: Trace; pass: numb
   return (
     <div className="grid gap-3">
       <label className="grid gap-1 text-sm"><span className="text-soft">{simple ? 'Word doing the looking' : 'Token doing the reading'}</span>
-        <select className="num border border-edge bg-raised px-2 py-1 text-[13px]" value={at} onChange={(e) => pick(head, Number(e.target.value))}>
+        <select className="num w-full min-w-0 border border-edge bg-raised px-2 py-1 text-[13px]" value={at} onChange={(e) => pick(head, Number(e.target.value))}>
           {choices.map((p) => <option key={p} value={p}>{p === newest ? `${label(trace.tokens[p])} (newest, picks the next word)` : label(trace.tokens[p])}</option>)}
         </select></label>
       {!simple && <div className="grid grid-cols-3 gap-1">

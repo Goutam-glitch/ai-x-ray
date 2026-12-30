@@ -1,3 +1,5 @@
+import { isLite } from './device'
+
 export interface ModelSpec {
   id: string; name: string; layers: number; heads: number; kv: number; hidden: number; ffn: number
   vocab: number; params: string; megabytes: number; about: string
@@ -12,6 +14,8 @@ const KEY = 'ai-x-ray.model'
 function pick(): ModelSpec {
   let id: string | null | undefined
   try { id = typeof document === 'undefined' ? (globalThis as { process?: { env: Record<string, string> } }).process?.env.MODEL_ID ?? (globalThis as { name?: string }).name : localStorage.getItem(KEY) } catch { /* use the default */ }
+  // Laptops get the better model unless the visitor chose otherwise. Phones get the small one.
+  if (!id && typeof document !== 'undefined' && !isLite()) id = '360m'
   return MODELS.find((m) => m.id === id) ?? MODELS[0]
 }
 export const MODEL = pick()

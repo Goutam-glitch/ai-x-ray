@@ -6,7 +6,8 @@ import { buildSchedule, duration, frameAt } from './animations/schedule'
 import { MAX_NEW, MODEL } from './services/models'
 import { isAboutAI, repeats, Runtime, TooLong } from './services/runtime'
 import { pictureAt, SLOT, usable } from './services/pictures'
-import { hasTopic, isFactual, related, trim } from './services/wiki'
+import { solveSum } from './services/sums'
+import { hasTopic, isFactual, passage, related, trim } from './services/wiki'
 import { attention, chosen, guesses, passOf, readingPos, settledAt, updates, type Trace } from './services/trace'
 import { blockDepth, buildLayout, MAX_ROWS, OFF, opAt, shownPositions, values } from './visualization/layout'
 
@@ -101,6 +102,7 @@ describe('helpers', () => {
     const phrase = [1, 2, 3, 4, 5, 6, 7, 8]
     expect(repeats([...phrase, 20, ...phrase.slice(0, 7)], 8)).toBe(true)
     expect(repeats([...phrase, 20, ...phrase.slice(0, 7)], 9)).toBe(false)
+    expect(repeats([5, 1, 2, 3, 4, 1, 2, 3], 4)).toBe(true)
     expect(repeats([31, 32, 33, 34, 35, 9, 31, 32, 33, 34], 35)).toBe(false)
   })
   it('looks up facts, but not sums, greetings or writing tasks', () => {
@@ -110,6 +112,21 @@ describe('helpers', () => {
     expect(hasTopic('what is 12 x 7')).toBe(false)
     expect(related(['mukesh', 'ambani'], 'Mukesh Dhirubhai Ambani is a businessman')).toBe(true)
     expect(related(['purple', 'wombat', 'engine'], 'An engine is a machine')).toBe(false)
+  })
+  it('works out sums and nothing else', async () => {
+    for (const [q, a] of [['What is 2 + 2?', '2 + 2 = 4'], ['45*3', '45*3 = 135'], ['20% of 500', '20% of 500 = 100'], ['what is 12 x 7', '12 x 7 = 84'], ['calculate (2+3)*4 - 6/2', '(2+3)*4 - 6/2 = 17'], ['1,000 divided by 8', '1,000 divided by 8 = 125'], ['0.1 + 0.2', '0.1 + 0.2 = 0.3']]) expect(solveSum(q)).toBe(a)
+    for (const q of ['what is 9/11', 'who won in 2011', '5', 'what is python 3', '10/0', '2 +', 'hi']) expect([q, solveSum(q)]).toEqual([q, null])
+    const t = await run('What is 2 + 2?')
+    expect([t.answer, t.passes.length, t.ended]).toEqual(['2 + 2 = 4', 1, 'complete'])
+  }, 60_000)
+  it('picks the sentences that match the question', () => {
+    const article = 'Karnataka is a state in the southwestern region of India. It was formed on 1 November 1956. It borders the Arabian Sea to the west. The economy is large and has many parts that this filler sentence talks about at some length without saying anything useful. Kannada is one of the classical languages.\n\n\n== Government ==\nThe capital and largest city of Karnataka is Bengaluru.\n== See also ==\nOther capital cities.'
+    const p = passage(article, 'What is the capital of Karnataka?', 200)
+    expect(p.startsWith('Karnataka is a state')).toBe(true)
+    expect(p).toContain('Bengaluru')
+    expect(p).not.toContain('==')
+    expect(passage(article, 'when was karnataka formed', 200)).toContain('1956')
+    expect(passage('A. P. J. Abdul Kalam was an Indian scientist. He was president.', 'who is abdul kalam')).toContain('Abdul Kalam was an Indian scientist')
   })
   it('uses only free pictures', () => {
     const info = { mime: 'image/jpeg', width: 900, height: 600, thumburl: 'x', descriptionurl: 'y', extmetadata: { LicenseShortName: { value: 'CC BY 3.0' } } }

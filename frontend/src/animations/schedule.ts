@@ -21,7 +21,7 @@ export const passSeconds = (n: number) => Math.min(1.1, Math.max(0.25, 26 / n))
 export function buildSchedule(t: Trace): Segment[] {
   const parts: [StageId, number][] = [
     ['input', 0.8], ['tokens', Math.min(2.2, 0.8 + (t.asked[1] - t.asked[0]) * 0.15)], ['embeddings', 1],
-    ['transformer', 8.5], ['attention', 2], ['prediction', t.passes.length * passSeconds(t.passes.length)],
+    ['transformer', 13], ['attention', 2.5], ['prediction', t.passes.length * passSeconds(t.passes.length)],
     ['response', 0.8], ['explain', 0.6],
   ]
   let at = 0

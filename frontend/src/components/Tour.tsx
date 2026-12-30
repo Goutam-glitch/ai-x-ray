@@ -6,7 +6,7 @@ import { useStore } from '../services/store'
 const STEPS: { title: string; text: string; show: () => void }[] = [
   { title: 'This is an AI model, opened up', text: 'You are looking at a real answer, recorded earlier. The question was cut into small pieces called tokens. AI reads those, not letters.', show: () => useStore.getState().goTo('tokens') },
   { title: 'Words become numbers', text: 'Each token is swapped for a long list of numbers. From here on, the AI only does maths on them.', show: () => useStore.getState().goTo('embeddings') },
-  { title: `The numbers go through ${MODEL.layers} blocks`, text: 'The word on each block is what the AI would say next if it stopped there. Watch it change from nonsense to the real answer.', show: () => useStore.getState().goTo('transformer') },
+  { title: `The numbers go through ${MODEL.layers} blocks`, text: 'The big word is what the AI would say next if it stopped at this block. Watch it change from nonsense to the real answer.', show: () => { const s = useStore.getState(); s.goTo('transformer'); s.seek(s.segments[3].start); useStore.setState({ playing: !matchMedia('(prefers-reduced-motion: reduce)').matches }) } },
   { title: 'Look inside one block', text: 'The panel shows whether this block changed the guess, and which words it looked back at. You can click any block.', show: () => useStore.getState().openBlock(MODEL.layers - 5) },
   { title: 'Pick a word, then repeat', text: 'The AI takes its best guess, adds it to the answer and goes through every block again. Now ask your own question below.', show: () => useStore.getState().goTo('prediction') },
 ]

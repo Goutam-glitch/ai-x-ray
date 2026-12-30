@@ -1,14 +1,11 @@
-import { useFrameState } from '../hooks/useFrameState'
 import { MODEL, MODELS, switchModel } from '../services/models'
 import { useStore } from '../services/store'
-import { STAGES } from '../services/trace'
 
 export function Sidebar() {
-  const { segments, sessions, goTo, ask, clearSessions, status, block, facts, photos, lite, simple, setOption } = useStore()
-  const { stage } = useFrameState()
+  const { sessions, ask, clearSessions, status, facts, photos, lite, simple, setOption } = useStore()
   const idle = status.kind === 'idle'
   return (
-    <aside aria-label="Model and pipeline" className="min-h-0 overflow-y-auto border-line bg-panel max-lg:border-t lg:border-r">
+    <aside aria-label="Settings" className="min-h-0 overflow-y-auto border-line bg-panel max-lg:border-t lg:border-r">
       <section className="border-b border-line p-4">
         <label className="block text-sm font-semibold" htmlFor="model">Model</label>
         <select id="model" value={MODEL.id} disabled={!idle} onChange={(e) => switchModel(e.target.value)} className="mt-1.5 w-full border border-edge bg-raised px-2 py-1.5 text-sm">
@@ -24,22 +21,6 @@ export function Sidebar() {
         ))}
         <p className="text-[13px] text-dim">Facts and pictures send the main words of your question to Wikipedia and Openverse. Turn both off to keep questions on your device.</p>
       </section>
-      <nav aria-label="Processing stages" className="border-b border-line py-3">
-        <h2 className="px-4 pb-1.5 text-sm font-semibold">Pipeline</h2>
-        <ol>
-          {STAGES.map((s) => {
-            const on = s.id === stage && block === null
-            return (
-              <li key={s.id}>
-                <button disabled={!idle || !segments.length} onClick={() => goTo(s.id)} aria-current={on ? 'step' : undefined}
-                  className={`flex w-full items-center gap-3 border-l-2 px-4 py-1.5 text-left text-sm disabled:text-dim ${on ? 'border-signal bg-raised' : 'border-transparent enabled:hover:bg-raised'}`}>
-                  <span className="num text-xs text-dim">{s.n}</span>{s.name}
-                </button>
-              </li>
-            )
-          })}
-        </ol>
-      </nav>
       <section className="p-4">
         <div className="flex items-center justify-between"><h2 className="text-sm font-semibold">Previous questions</h2>
           {sessions.length > 0 && <button className="text-[13px] text-soft hover:text-text" onClick={clearSessions}>Clear</button>}</div>

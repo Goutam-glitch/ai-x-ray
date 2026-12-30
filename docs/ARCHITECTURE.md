@@ -19,7 +19,7 @@ Ready-made browser exports return only output scores. `model/build.py` writes th
 - `services/model.worker.ts` keeps the model off the main thread and caches the download.
 - `services/trace.ts` is the record of a run and the only way to read it.
 - `animations/schedule.ts` maps a time to a picture, so pause, replay and scrubbing agree.
-- `visualization/layout.ts` folds 30 blocks into three tiers and turns recorded values into brightness.
+- `visualization/layout.ts` lays the blocks along an arc and turns recorded values into brightness.
 
 Generation takes the most likely token, unless it would repeat eight tokens in a row that already appeared. Then the next best is used and the app says so. The same question gives the same answer.
 
@@ -44,7 +44,8 @@ A 4-bit model was tested and rejected: 30% smaller, but about 5 times slower in 
 - Up to 8 token positions are drawn: the start token, your first 6 tokens and the newest one.
 - Attention line brightness is the recorded weight. Lines to positions that are not drawn are missing.
 - Size and brightness both follow recorded values. A head grows the less it reads the start token. Feed-forward size is relative within its block. The two points on the main line grow with how much the block changed the token.
-- The word above a block is its best guess for the next token.
+- Each block is two plates, attention (blue) and feed-forward (orange). Their height is how much that step changed the drawn tokens, relative to the largest.
+- Dots and attention lines are drawn only for the block in detail: the opened one, or the one the signal is in. The large word under it is its best guess for the next token.
 
 ## Roadmap
 

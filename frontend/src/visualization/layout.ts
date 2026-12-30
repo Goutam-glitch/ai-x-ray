@@ -2,9 +2,8 @@ import { FFN_GROUPS, MODEL } from '../services/models'
 import { attention, guesses, passOf, readingPos, updates, type Trace } from '../services/trace'
 
 /**
- * Geometry for the 3D view.
- * "depth" is the order in which operations run. Blocks are folded into tiers read left to right,
- * top to bottom, so position and depth are stored separately. z is the token position.
+ * Geometry for the 3D view. The model is laid out along an arc, in the order operations run ("depth").
+ * Token positions are parallel lanes that run through every block.
  */
 export type NodeKind = 'token' | 'embedding' | 'head' | 'ffn' | 'norm' | 'logit'
 export interface NetNode { kind: NodeKind; layer: number; row: number; unit: number; depth: number; x: number; y: number; z: number; size: number }
@@ -15,9 +14,7 @@ export interface Layout { nodes: NetNode[]; edges: Edge[]; rows: number }
 const L = MODEL.layers
 const H = MODEL.heads
 export const MAX_ROWS = 8
-export const PER_TIER = Math.ceil(MODEL.layers / 3)
 export const BLOCK = 1.9
-export const TIER = 4.3
 export const EMBED_UNITS = 12
 export const D_EMBED = 1.1
 export const D_BLOCKS = 2.2
@@ -26,12 +23,13 @@ export const blockDepth = (l: number) => D_BLOCKS + l * BLOCK
 export const D_NORM = blockDepth(L) + 0.15
 export const D_END = blockDepth(L) + 1.1
 export const rowZ = (row: number, rows: number) => (row - (rows - 1) / 2) * 0.6
-export const tierOf = (l: number) => Math.min(Math.floor(l / PER_TIER), Math.ceil(L / PER_TIER) - 1)
-
-/** Where a depth sits in space. The end of one tier and the start of the next share a depth. */
-export function place(depth: number, layer: number): [number, number] {
-  const tier = layer < 0 ? 0 : tierOf(layer)
-  return [depth - blockDepth(tier * PER_TIER), -tier * TIER]
+const SWEEP = (205 * Math.PI) / 180
+export const RADIUS = D_END / SWEEP
+export const angle = (depth: number) => (depth / D_END - 0.5) * SWEEP
+/** A point at a depth, a height and a sideways lane offset. */
+export function point(depth: number, y = 0, lane = 0): P3 {
+  const a = angle(depth)
+  return [Math.sin(a) * (RADIUS - lane), y, -Math.cos(a) * (RADIUS - lane)]
 }
 
 export function buildLayout(rows: number): Layout {
@@ -40,32 +38,25 @@ export function buildLayout(rows: number): Layout {
   // Columns keep the same height whatever the number of units.
   const col = (n: number, i: number, step: number) => (i - (n - 1) / 2) * Math.min(step, 1.7 / n)
   const add = (kind: NodeKind, layer: number, row: number, unit: number, depth: number, dy: number, size: number) => {
-    const [x, y] = place(depth, layer)
-    nodes.push({ kind, layer, row, unit, depth, x, y: y + dy, z: rowZ(row, rows), size })
+    const [x, y, z] = point(depth, dy, rowZ(row, rows))
+    nodes.push({ kind, layer, row, unit, depth, x, y, z, size })
   }
-  const link = (layer: number, row: number, da: number, ya: number, db: number, yb: number, head = -1, src = row) => {
-    const [xa, y] = place(da, layer)
-    const [xb] = place(db, layer)
-    edges.push({ a: [xa, y + ya, rowZ(src, rows)], b: [xb, y + yb, rowZ(row, rows)], da, db, layer, row, head, src })
-  }
+  // head: 0 and up for attention, -1 for wiring inside a block, -2 for the lanes that are always visible.
+  const link = (layer: number, row: number, da: number, ya: number, db: number, yb: number, head = -1, src = row) =>
+    edges.push({ a: point(da, ya, rowZ(src, rows)), b: point(db, yb, rowZ(row, rows)), da, db, layer, row, head, src })
   for (let r = 0; r < rows; r++) {
     add('token', -1, r, 0, 0, 0, 0.2)
     for (let u = 0; u < EMBED_UNITS; u++) {
       const y = col(EMBED_UNITS, u, 0.15)
       add('embedding', -1, r, u, D_EMBED, y, 0.1)
-      link(-1, r, 0, 0, D_EMBED, y)
-      link(-1, r, D_EMBED, y, D_BLOCKS, 0)
+      link(-1, r, 0, 0, D_EMBED, y, -2)
+      link(-1, r, D_EMBED, y, D_BLOCKS, 0, -2)
     }
     for (let l = 0; l < L; l++) {
       const d = blockDepth(l)
       add('norm', l, r, 0, d + OFF.ln1, 0, 0.08)
       add('norm', l, r, 1, d + OFF.ln2, 0, 0.08)
-      link(l, r, d, 0, d + BLOCK, 0)
-      if (l > 0 && l % PER_TIER === 0) {
-        const [x0, y0] = place(d, l - 1)
-        const [x1, y1] = place(d, l)
-        edges.push({ a: [x0, y0, rowZ(r, rows)], b: [x1, y1, rowZ(r, rows)], da: d, db: d, layer: l, row: r, head: -1, src: r })
-      }
+      link(l, r, d, 0, d + BLOCK, 0, -2)
       for (let h = 0; h < H; h++) {
         const y = col(H, h, 0.19)
         add('head', l, r, h, d + OFF.attn, y, 0.09)
@@ -86,7 +77,7 @@ export function buildLayout(rows: number): Layout {
   for (let u = 0; u < 5; u++) {
     const y = (2 - u) * 0.32
     add('logit', L, rows - 1, u, D_END, y, 0.16)
-    link(L, rows - 1, blockDepth(L), 0, D_END, y)
+    link(L, rows - 1, blockDepth(L), 0, D_END, y, -2)
   }
   return { nodes, edges, rows }
 }
@@ -122,6 +113,17 @@ export function values(layout: Layout, t: Trace, pass: number) {
     return 0.5
   })
   return { node, edge, pos }
+}
+
+/** How much attention and feed-forward changed the drawn tokens in each block, 0..1 against the largest. [attention, feed-forward] per block. */
+export function blockSizes(t: Trace, pass: number): Float32Array {
+  const pos = shownPositions(t, pass).slice(1)
+  const raw = Array.from({ length: L * 2 }, (_, i) => {
+    const l = i >> 1
+    return pos.reduce((a, p) => { const u = updates(t, l, p); return a + (i % 2 ? u.ffn : u.attn) / u.before }, 0) / pos.length
+  })
+  const max = Math.max(...raw, 1e-9)
+  return Float32Array.from(raw, (v) => Math.sqrt(v / max))
 }
 
 export function opAt(d: number): string {

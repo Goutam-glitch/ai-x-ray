@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { duration } from '../animations/schedule'
 import { MODEL } from '../services/models'
 import { useStore } from '../services/store'
-import { STAGES } from '../services/trace'
+import { useFrameState } from '../hooks/useFrameState'
+import { STAGES, type StageId } from '../services/trace'
 
 function Timeline() {
   const { segments, seek, status } = useStore()
@@ -20,13 +21,8 @@ function Timeline() {
     return useStore.subscribe(sync)
   }, [total])
   return (
-    <div className="relative h-8 min-w-0 flex-1">
+    <div className="relative h-2 min-w-0 flex-1">
       <div className="absolute inset-x-0 top-0 h-2 bg-raised"><div ref={fill} className="h-full origin-left bg-signal" style={{ transform: 'scaleX(0)' }} /></div>
-      {segments.map((s) => (
-        <span key={s.stage} className="absolute top-0 h-3 border-l border-soft pl-1 pt-3 text-[11px] leading-4 text-dim max-sm:text-transparent" style={{ left: `${(s.start / total) * 100}%` }}>
-          <span className="num">{STAGES.find((x) => x.id === s.stage)!.n}</span>
-        </span>
-      ))}
       <input ref={input} type="range" min={0} max={total} step={0.01} defaultValue={0} disabled={!segments.length || status.kind !== 'idle'} aria-label="Processing timeline"
         onChange={(e) => {
           // Read first: pausing triggers sync(), which rewrites this input's value.
@@ -36,6 +32,21 @@ function Timeline() {
         }}
         className="absolute inset-x-0 -top-1.5 h-5 w-full cursor-pointer opacity-0 focus-visible:opacity-40" />
     </div>
+  )
+}
+
+const SHORT: Record<StageId, string> = { input: 'Question', tokens: 'Tokens', embeddings: 'Numbers', transformer: 'Blocks', attention: 'Attention', prediction: 'Next word', response: 'Answer', explain: 'Checks' }
+function Stages({ on }: { on: boolean }) {
+  const { goTo, block } = useStore()
+  const { stage } = useFrameState()
+  return (
+    <nav aria-label="Processing stages" className="-mx-1 flex overflow-x-auto">
+      {STAGES.map((s) => {
+        const here = s.id === stage && block === null
+        return <button key={s.id} disabled={!on} onClick={() => goTo(s.id)} aria-current={here ? 'step' : undefined}
+          className={`flex-1 whitespace-nowrap border-b-2 px-2 pb-1 text-left text-[13px] disabled:text-dim ${here ? 'border-signal text-text' : 'border-transparent text-soft enabled:hover:text-text'}`}>{SHORT[s.id]}</button>
+      })}
+    </nav>
   )
 }
 
@@ -49,10 +60,10 @@ export function Dock() {
     : status.kind === 'searching' ? 'Looking on Wikipedia' : status.kind === 'reading' ? 'Reading your question' : status.kind === 'writing' ? 'Writing the answer' : null
   return (
     <footer className="border-t border-line bg-panel px-4 pb-4 pt-3">
-      <div className="mb-3 flex items-start gap-3">
+      <div className="mb-3 flex items-center gap-3">
         <button className="btn w-20 shrink-0" disabled={!can} onClick={toggle}>{playing ? 'Pause' : 'Play'}</button>
         <button className="btn shrink-0" disabled={!can} onClick={replay}>Replay</button>
-        <div className="min-w-0 flex-1 pt-2.5"><Timeline /></div>
+        <div className="grid min-w-0 flex-1 gap-1.5"><Stages on={can} /><Timeline /></div>
       </div>
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); ask(q) }}>
         <label className="sr-only" htmlFor="q">Your question</label>

@@ -1,6 +1,7 @@
 import type { InferenceSession, Tensor as OrtTensor } from 'onnxruntime-web/wasm'
 import { Tokenizer } from '@huggingface/tokenizers'
 import { MAX_NEW, MAX_QUESTION_TOKENS, MODEL, TOP } from './models'
+import { solveSum } from './sums'
 import type { Pass, Token } from './trace'
 import type { Source } from './wiki'
 
@@ -13,12 +14,21 @@ export interface Sink {
 }
 export class TooLong extends Error {}
 
-const LOOP = 8
-/** Would adding `next` repeat a run of tokens that already appeared? Eight is a phrase: shorter runs also catch long names. */
+const PHRASE = 8
+/**
+ * Would adding `next` get stuck in a loop? Either a whole phrase appears again, or the last few tokens
+ * are repeated straight away. Shorter repeats further apart are allowed, because long names need them.
+ */
 export function repeats(out: number[], next: number): boolean {
-  const tail = [...out.slice(-(LOOP - 1)), next]
-  if (tail.length < LOOP) return false
-  for (let i = 0; i + LOOP <= out.length; i++) if (tail.every((t, k) => out[i + k] === t)) return true
+  const all = [...out, next]
+  const n = all.length
+  for (let p = 2; p < PHRASE; p++) {
+    const times = p === 2 ? 3 : 2
+    if (n >= p * times && all.slice(n - p * (times - 1)).every((t, k) => all[n - p * times + k] === t)) return true
+  }
+  const tail = all.slice(-PHRASE)
+  if (tail.length < PHRASE) return false
+  for (let i = 0; i + PHRASE <= out.length; i++) if (tail.every((t, k) => out[i + k] === t)) return true
   return false
 }
 
@@ -50,10 +60,10 @@ export class Runtime {
     this.stop = new Set(['<|im_end|>', '<|endoftext|>'].map((s) => this.encode(s)[0]))
   }
   encode(s: string): number[] { return Array.from(this.tok.encode(s, { add_special_tokens: false }).ids, Number) }
-  decode(ids: number[], skip = false): string { return this.tok.decode(ids, { skip_special_tokens: skip, clean_up_tokenization_spaces: false }) }
+  decode(ids: number[], skip = false): string { return !ids.length ? '' : this.tok.decode(ids, { skip_special_tokens: skip, clean_up_tokenization_spaces: false }) }
   prompt(question: string, source: Source | null = null) {
-    const given = source ? '' : opening(question)
-    const a = this.encode((given ? INTRO : BEFORE) + (source ? `Use this text to answer.\n${source.text}\n\nQuestion: ` : '')), q = this.encode(question), b = [...this.encode(AFTER), ...(given ? this.encode(given) : [])]
+    const given = source ? '' : opening(question) || (solveSum(question) ?? '')
+    const a = this.encode((!source && isAboutAI(question) ? INTRO : BEFORE) + (source ? `Use this text to answer.\n${source.text}\n\nQuestion: ` : '')), q = this.encode(question), b = [...this.encode(AFTER), ...(given ? this.encode(given) : [])]
     return { ids: [...a, ...q, ...b], asked: [a.length, a.length + q.length] as [number, number], given }
   }
 
@@ -65,6 +75,7 @@ export class Runtime {
     if (asked[1] - asked[0] > MAX_QUESTION_TOKENS) throw new TooLong()
 
     const ints = (v: number[]) => new ort.Tensor('int64', BigInt64Array.from(v, BigInt), [v.length])
+    const sum = !source && !isAboutAI(question) && solveSum(question) !== null
     const probe = ints(Array.from({ length: MODEL.layers + 1 }, (_, i) => i))
     const empty = () => new ort.Tensor('float32', new Float32Array(0), [MODEL.layers, MODEL.kv, 0, MODEL.hidden / MODEL.heads])
     let k: OrtTensor = empty(), v: OrtTensor = empty()
@@ -82,7 +93,8 @@ export class Runtime {
       // Small models get stuck in loops. Take the best guess that does not repeat a phrase.
       const choice = Math.max(0, ranked.findIndex((id) => this.stop.has(id) || !repeats(out, id)))
       const next = ranked[choice]
-      const done = this.stop.has(next)
+      // A sum is already answered. One pass is recorded so the network can still be explored.
+      const done = sum || this.stop.has(next)
       if (!done) out.push(next)
       sink.pass({
         from, size: feed.length, ms, attn: r.attn.data as Float32Array, resid: r.resid.data as Float32Array,

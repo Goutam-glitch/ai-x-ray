@@ -22,6 +22,12 @@ interface State {
   head: number | null
   pos: number | null
   view: '3d' | '2d'
+  /** Block shown in the attention stage. */
+  peek: number
+  /** The camera travels with the signal until the visitor moves it. */
+  follow: boolean
+  settings: boolean
+  details: boolean
   sessions: Session[]
   simple: boolean
   /** Look facts up on Wikipedia. */
@@ -91,13 +97,13 @@ export const useStore = create<State>((set, get) => {
   const lite = saved('lite', isLite())
   return {
     trace: null, segments: [], playhead: 0, playing: false, status: { kind: 'idle' }, error: null, ...closed,
-    view: lite ? '2d' : '3d', sessions: loadSessions(), simple: saved('simple', true), facts: saved('facts', true), photos: saved('photos', true), pictures: [], lite, tour: null,
+    view: lite ? '2d' : '3d', peek: Math.floor(MODEL.layers / 2), follow: true, settings: false, details: innerWidth >= 1280, sessions: loadSessions(), simple: saved('simple', true), facts: saved('facts', true), photos: saved('photos', true), pictures: [], lite, tour: null,
     async ask(q) {
       if (!q.trim() || get().status.kind !== 'idle') return
       question = q.trim()
       source = null
       const asked = ++run
-      set({ error: null, playing: false, tour: null, pictures: [] })
+      set({ error: null, playing: false, tour: null, pictures: [], follow: true })
       const { facts, photos, lite } = get()
       const pictured = photos && !lite && hasTopic(question)
       if ((facts && isFactual(question)) || pictured) {
@@ -128,12 +134,12 @@ export const useStore = create<State>((set, get) => {
       if (!segments.length || status.kind !== 'idle') return
       set(!playing && playhead >= duration(segments) ? { playhead: 0, playing: true } : { playing: !playing })
     },
-    replay() { if (get().segments.length && get().status.kind === 'idle') set({ playhead: 0, playing: true, ...closed }) },
+    replay() { if (get().segments.length && get().status.kind === 'idle') set({ playhead: 0, playing: true, follow: true, ...closed }) },
     goTo(stage) {
       const seg = get().segments.find((s) => s.stage === stage)
-      if (seg) set({ playhead: stage === 'prediction' ? seg.start + 0.01 : seg.end - 0.02, playing: false, ...closed })
+      if (seg) set({ playhead: stage === 'prediction' ? seg.start + 0.01 : seg.end - 0.02, playing: false, follow: true, ...closed })
     },
-    openBlock: (block, head = null, pos = null) => set(block === null ? closed : { block, head, pos, playing: false }),
+    openBlock: (block, head = null, pos = null) => set(block === null ? closed : { block, head, pos, playing: false, follow: true, details: true }),
     setView: (view) => set({ view }),
     setOption(key, on) { save(key, on); set({ [key]: on, ...(key === 'lite' ? { view: on ? '2d' : '3d' } : {}) } as Partial<State>) },
     setTour: (tour) => set({ tour }),
