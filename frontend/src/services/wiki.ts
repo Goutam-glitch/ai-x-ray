@@ -50,7 +50,7 @@ export function fit(question: string, hit: { index: number; title: string; extra
 export async function lookUp(question: string): Promise<Page | null> {
   const words = keywords(question)
   const hits = (await query({ generator: 'search', gsrsearch: /\b(why|how)\b/i.test(question) ? question.replace(/[^\p{L}\p{M}\p{N}\s-]/gu, ' ') : words.join(' '), gsrlimit: '8', prop: 'extracts|info|categories|pageprops', exintro: '1', exlimit: '8', inprop: 'url', clcategories: 'Category:Living people', cllimit: '20', ppprop: 'disambiguation' }))
-    .filter((h) => h.extract && h.pageprops?.disambiguation === undefined && !/^(lists?|index|outline|timeline) of|controversy|express$/i.test(h.title) && related(words, `${h.title} ${h.extract}`))
+    .filter((h) => h.extract && h.pageprops?.disambiguation === undefined && !/^(lists?|index|outline|timeline) of|controversy|express$|fiction/i.test(h.title) && related(words, `${h.title} ${h.extract}`))
     .sort((a, b) => fit(question, b) - fit(question, a))
   if (!hits.length) return null
   const simple = isSimple(question, hits[0].title)
@@ -96,6 +96,8 @@ export function passage(article: string, question: string, title = '', max = 460
   const cues = cuesFor(question)
   const name = title.toLowerCase()
   const process = /\bhow (do|does|did)\b/i.test(question)
+  // "largest planet" must appear as asked, so "largest terrestrial planet" does not pass.
+  const phrase = question.toLowerCase().match(/\b\w{3,}est \p{L}+/u)?.[0]
   const counted = question.match(/\bhow many (\w+)/i)?.[1]
   const rate = (s: string, i: number) => {
     const t = s.toLowerCase()
@@ -103,9 +105,10 @@ export function passage(article: string, question: string, title = '', max = 460
     const cover = words.reduce((a, w) => a + (contains(t, w) ? 1 : contains(name, w) ? 0.75 : 0), 0) / Math.max(1, words.length)
     const cue = cues.length ? cues.filter((c) => c.test(s)).length / cues.length : 0
     const count = counted && new RegExp(`\\b(\\d[\\d,]*|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\\s+(\\w+\\s+){0,2}${stem(counted)}(s|es)?\\b`, 'i').test(s) ? 1.5 : 0
-    return { s, i, cue, cover, v: cover * 3 + cue * 1.6 + count + 1 / (1 + i / 4) - (s.length > 360 ? 1 : 0) - (/\b(whether|allegedly|disputed|fictional|novel)\b/i.test(s) ? 1.5 : 0)
+    return { s, i, cue, cover, v: cover * 3 + cue * 1.6 + count + 1 / (1 + i / 4) - (s.length > 360 ? 1 : 0) - (/\b(whether|allegedly|disputed|fictional|novel|story)\b/i.test(s) ? 1.5 : 0)
       // "Second largest" does not answer "largest", and a full date beats a year.
       - (/\w+est\b|\bmost\b/i.test(question) && !/\bsecond|third\b/i.test(question) && /\b(second|third|fourth|fifth)[ -](\w+est|most)\b/i.test(s) ? 2 : 0)
+      + (phrase && contains(t, phrase) ? 1.5 : 0)
       + (/\bwhen\b/i.test(question) && /\b\d{1,2} (January|February|March|April|May|June|July|August|September|October|November|December) \d{4}\b/.test(s) ? 1 : 0), count }
   }
   const ranked = list.map(rate).filter((x) => x.i === 0 || x.s.length >= 15).sort((a, b) => b.v - a.v)
@@ -120,9 +123,9 @@ export function passage(article: string, question: string, title = '', max = 460
   const best = trim(top.s, 360)
   // The chosen sentence must reach the model even when the opening one is long.
   const joined = [...picked].sort((a, b) => a - b).map((i) => list[i]).join(' ')
-  return { text: joined.length <= max + 200 ? joined : trim(best, max), best, score: top.v, sure: isSimple(question, title) || (counted ? top.count > 0 && top.cover >= 0.5
+  return { text: joined.length <= max + 200 ? joined : trim(best, max), best, score: top.v, sure: isSimple(question, title) || ((!phrase || contains(top.s, phrase)) && (counted ? top.count > 0 && top.cover >= 0.5
     // Articles discuss many people around an invention, so a sentence alone is not proof.
-    : !/\bwho (first )?(invented|discovered)\b/i.test(question) && top.cover >= (process ? 0.95 : 0.7) && (!cues.length || top.cue > 0)) }
+    : !/\bwho (first )?(invented|discovered)\b/i.test(question) && top.cover >= (process ? 0.95 : 0.7) && (!cues.length || top.cue > 0))) }
 }
 /** Cuts at the end of a sentence where possible. */
 export function trim(text: string, max: number): string {
