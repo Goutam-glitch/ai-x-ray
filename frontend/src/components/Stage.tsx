@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { useFrameState } from '../hooks/useFrameState'
 import { MODEL } from '../services/models'
 import { useStore } from '../services/store'
+import { unsupported } from '../services/check'
 import { outputTokens } from '../services/trace'
 import { Network2D } from '../visualization/Network2D'
 import { hasWebGL } from '../visualization/webgl'
@@ -23,21 +24,38 @@ function Answer({ generated }: { generated: number }) {
   if (!trace?.passes.length) return null
   const live = status.kind === 'writing'
   const out = trace.tokens.slice(trace.promptLength)
+  const { source } = trace
+  const said = out.map((t) => t.text).join('')
+  const doubts = source ? unsupported(said, `${source.title} ${source.text} ${trace.meant ?? trace.question}`) : []
+  let at = 0
+  const words = out.map((t, i) => {
+    const start = at
+    at += t.text.length
+    const doubt = doubts.some(([a, b]) => start < b && at > a)
+    return <span key={i} className={`${live || i < generated ? '' : 'text-dim'} ${doubt ? 'underline decoration-sample decoration-2 underline-offset-4' : ''}`}>{t.text}</span>
+  })
+  const model = <>{trace.given}{live && !source ? trace.answer.slice(trace.given.length) : words}</>
   return (
-    <div className={`shrink-0 overflow-y-auto border-t border-line bg-ink px-4 py-3 ${trace.source ? 'max-h-48 gap-6 md:grid md:grid-cols-[1.4fr_1fr]' : 'max-h-40'}`}>
-      <div>
-      <p className="text-[13px] text-dim">{trace.example ? 'Example, recorded earlier with this same model: ' : ''}{trace.question}</p>
-      <p className="mt-1 whitespace-pre-wrap text-lg leading-snug">{live ? trace.answer : <>{trace.given}{out.map((t, i) => <span key={i} className={i < generated ? '' : 'text-dim'}>{t.text}</span>)}</>}</p>
-      {trace.given && <p className="mt-1 text-[13px] text-dim">{outputTokens(trace) ? <>The app wrote “{trace.given}”. The model wrote the rest.</> : 'The app worked this out itself, so it is exact. The model did not calculate it.'}</p>}
-      {trace.ended === 'limit' && <p className="mt-1 text-[13px] text-dim">Cut off at the {out.length}-token limit.</p>}
-      {!trace.source && !trace.given && <p className="mt-1 text-[13px] text-sample">Not checked against any source. It may be wrong.</p>}
-      </div>
-      {trace.source && (
-        <aside className="border-l border-signal pl-3 text-[13px] max-md:mt-3">
-          <p className="text-soft">The AI read this first. If the two disagree, trust this one: <a className="text-signal underline" href={trace.source.url} target="_blank" rel="noreferrer">{trace.source.title}, Wikipedia</a></p>
-          <p className="mt-1">{trace.source.text}</p>
-        </aside>
+    <div className="max-h-52 shrink-0 overflow-y-auto border-t border-line bg-ink px-4 py-3">
+      <p className="text-[13px] text-dim">{trace.example ? 'Example, recorded earlier with this same model: ' : ''}{trace.question}{trace.meant && <>, understood as “{trace.meant}”</>}</p>
+      {source ? (
+        <div className="mt-1 gap-6 md:grid md:grid-cols-[1.4fr_1fr]">
+          <div><p className="text-lg leading-snug">{source.best}</p>
+            <p className="mt-1 text-[13px] text-soft">Taken directly from <a className="text-signal underline" href={source.url} target="_blank" rel="noreferrer">{source.title}, {source.site}</a></p></div>
+          <div className="border-l border-edge pl-3 text-sm max-md:mt-3">
+            <p className="text-[13px] text-soft">In the AI’s own words</p>
+            <p className="mt-0.5 whitespace-pre-wrap">{model}</p>
+            {!live && doubts.length > 0 && <p className="mt-1 text-[13px] text-sample">Underlined words are not in the source.</p>}
+          </div>
+        </div>
+      ) : (
+        <>
+          <p className="mt-1 whitespace-pre-wrap text-lg leading-snug">{model}</p>
+          {trace.given && <p className="mt-1 text-[13px] text-dim">{outputTokens(trace) ? <>The app wrote “{trace.given}”. The model wrote the rest.</> : 'The app worked this out itself, so it is exact. The model did not calculate it.'}</p>}
+          {!trace.given && <p className="mt-1 text-[13px] text-sample">Not checked against any source. It may be wrong.</p>}
+        </>
       )}
+      {trace.ended === 'limit' && <p className="mt-1 text-[13px] text-dim">The AI was cut off at the {out.length}-token limit.</p>}
     </div>
   )
 }

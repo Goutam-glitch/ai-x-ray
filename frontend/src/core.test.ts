@@ -4,10 +4,14 @@ import * as ort from 'onnxruntime-web/wasm'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { buildSchedule, duration, frameAt } from './animations/schedule'
 import { MAX_NEW, MODEL } from './services/models'
-import { isAboutAI, repeats, Runtime, TooLong } from './services/runtime'
+import { isAboutAI } from './services/about'
+import { unsupported } from './services/check'
+import { factAsked, pickClaim, placeAsked, readDate, wordAsked } from './services/facts'
+import { resolve } from './services/followup'
+import { repeats, Runtime, TooLong } from './services/runtime'
 import { pictureAt, SLOT, usable } from './services/pictures'
 import { solveSum } from './services/sums'
-import { hasTopic, isFactual, passage, related, trim } from './services/wiki'
+import { fit, hasTopic, isFactual, passage, related, trim } from './services/wiki'
 import { attention, chosen, guesses, passOf, readingPos, settledAt, updates, type Trace } from './services/trace'
 import { blockDepth, buildLayout, MAX_ROWS, OFF, opAt, shownPositions, values } from './visualization/layout'
 
@@ -121,12 +125,54 @@ describe('helpers', () => {
   }, 60_000)
   it('picks the sentences that match the question', () => {
     const article = 'Karnataka is a state in the southwestern region of India. It was formed on 1 November 1956. It borders the Arabian Sea to the west. The economy is large and has many parts that this filler sentence talks about at some length without saying anything useful. Kannada is one of the classical languages.\n\n\n== Government ==\nThe capital and largest city of Karnataka is Bengaluru.\n== See also ==\nOther capital cities.'
-    const p = passage(article, 'What is the capital of Karnataka?', 200)
-    expect(p.startsWith('Karnataka is a state')).toBe(true)
-    expect(p).toContain('Bengaluru')
-    expect(p).not.toContain('==')
-    expect(passage(article, 'when was karnataka formed', 200)).toContain('1956')
-    expect(passage('A. P. J. Abdul Kalam was an Indian scientist. He was president.', 'who is abdul kalam')).toContain('Abdul Kalam was an Indian scientist')
+    const p = passage(article, 'What is the capital of Karnataka?', 'Karnataka', 200)
+    expect(p.best).toContain('Bengaluru')
+    expect(p.text.startsWith('Karnataka is a state')).toBe(true)
+    expect(p.text).toContain('Bengaluru')
+    expect(p.text).not.toContain('==')
+    expect(passage(article, 'when was karnataka formed', 'Karnataka', 200).best).toContain('1956')
+    expect(passage('A. P. J. Abdul Kalam was an Indian scientist. He was president.', 'who is abdul kalam', 'A. P. J. Abdul Kalam').best).toContain('Abdul Kalam was an Indian scientist')
+  })
+  it('sends a question to the right database', () => {
+    expect([wordAsked('what does resilient mean?'), wordAsked('define gravity'), wordAsked('meaning of life insurance policy')]).toEqual(['resilient', 'gravity', null])
+    expect([placeAsked('weather in Kurnool today'), placeAsked('bangalore weather'), placeAsked("what's the weather"), placeAsked('temperature of the sun'), placeAsked('who is he')]).toEqual(['Kurnool', 'bangalore', '', null, null])
+    const f = (q: string) => { const a = factAsked(q); return a && [a.of, a.props[0]] }
+    expect(f('What is the population of India?')).toEqual(['India', 'P1082'])
+    expect(f("india's population")).toEqual(['india', 'P1082'])
+    expect(f('how old is mukesh ambani')).toEqual(['mukesh ambani', 'P569'])
+    expect(f('when was mahatma gandhi born?')).toEqual(['mahatma gandhi', 'P569'])
+    expect(f('who wrote Wings of Fire?')).toEqual(['Wings of Fire', 'P50'])
+    expect(f('how do plants make food')).toBeNull()
+  })
+  it('reads database values carefully', () => {
+    const c = (id: string, rank = 'normal', q: object = {}) => ({ rank, mainsnak: { datavalue: { value: { id } } }, qualifiers: q }) as never
+    const at = (t: string) => ({ P585: [{ datavalue: { value: { time: t } } }] })
+    expect(pickClaim([c('a'), c('b')], false)).toBeNull()
+    expect(pickClaim([c('a'), c('b', 'preferred')], false)).toEqual(c('b', 'preferred'))
+    expect(pickClaim([c('old', 'normal', { P582: [{}] }), c('now')], false)).toEqual(c('now'))
+    expect(pickClaim([c('a', 'normal', at('+2011')), c('b', 'normal', at('+2020'))], true)).toEqual(c('b', 'normal', at('+2020')))
+    expect([readDate({ time: '+1957-04-19T00:00:00Z', precision: 11 }), readDate({ time: '+2020-07-00T00:00:00Z', precision: 10 }), readDate({ time: '+1600-00-00T00:00:00Z', precision: 7 })]).toEqual(['19 April 1957', 'July 2020', null])
+  })
+  it('marks numbers and names that are not in the source', () => {
+    const ref = 'Mukesh Ambani is an Indian businessman and chairman of Reliance Industries, worth 1,000 crore.'
+    const found = (a: string) => unsupported(a, ref).map(([i, j]) => a.slice(i, j))
+    expect(found('He is Mukesh Ambani, an actor from Hollywood since 2010. Later he led Reliance, worth 1000 crore.')).toEqual(['Hollywood', '2010'])
+    expect(found("Mukesh Ambani's company is Reliance Industries.")).toEqual([])
+  })
+  it('understands questions that refer back', () => {
+    expect(resolve('how old is he?', 'Mukesh Ambani')).toBe('how old is Mukesh Ambani?')
+    expect(resolve('what is its population', 'India')).toBe("what is India's population")
+    for (const [q, t] of [['how old is he?', null], ['is it raining', 'India'], ['who is Virat Kohli', 'India'], ['who wrote about her in Paris', 'X']] as const) expect(resolve(q, t)).toBeNull()
+  })
+  it('prefers the page that explains', () => {
+    const q = 'why is the sky blue'
+    expect(fit(q, { index: 2, title: 'Diffuse sky radiation', extract: 'Diffuse sky radiation is solar radiation. It is the reason the sky is blue.' })).toBeGreaterThan(fit(q, { index: 1, title: 'Sky blue', extract: 'Sky blue is a shade of light blue.' }))
+  })
+  it('says when no sentence answers the question', () => {
+    expect(passage('Food is any substance consumed by an organism. Food usually comes from plants.', 'how do plants make food', 'Food').sure).toBe(false)
+    const cup = passage('The 2011 Cricket World Cup was the tenth edition. It was hosted by three countries. India won the tournament, defeating Sri Lanka by 6 wickets in the final.', 'who won the 2011 cricket world cup', '2011 Cricket World Cup')
+    expect([cup.sure, cup.best]).toEqual([true, 'India won the tournament, defeating Sri Lanka by 6 wickets in the final.'])
+    expect(passage('The skeleton is a frame. An adult has about 206 bones. The human body is complex.', 'how many bones are in the human body', 'Human skeleton').best).toContain('206')
   })
   it('uses only free pictures', () => {
     const info = { mime: 'image/jpeg', width: 900, height: 600, thumburl: 'x', descriptionurl: 'y', extmetadata: { LicenseShortName: { value: 'CC BY 3.0' } } }
@@ -144,7 +190,7 @@ describe('helpers', () => {
   })
   it('cuts passages at a sentence', () => { expect(trim('One two three. Four five six. Seven', 32)).toBe('One two three. Four five six.') })
   it('gives the passage to the model but still marks only your words', () => {
-    const { ids, asked } = rt.prompt('sky', { title: 'T', url: 'u', text: 'Some passage.' })
+    const { ids, asked } = rt.prompt('sky', { title: 'T', url: 'u', site: 'Wikipedia', text: 'Some passage.', best: '' })
     expect(rt.decode(ids.slice(...asked))).toBe('sky')
     expect(rt.decode(ids)).toContain('Some passage.')
   })
@@ -202,7 +248,7 @@ describe.runIf(real)('the real model', () => {
   it('answers from the passage it was given', async () => {
     const text = 'Mukesh Dhirubhai Ambani (born 19 April 1957) is an Indian businessman who is the chairman and managing director of Reliance Industries, a Fortune Global 500 company and India\'s most valuable company by market value.'
     let answer = ''
-    await rt.run('who is mukesh ambani', { start() {}, pass: (_p, _t, a) => { answer = a }, stopped: () => false }, { title: 'Mukesh Ambani', url: '', text }, 60)
+    await rt.run('who is mukesh ambani', { start() {}, pass: (_p, _t, a) => { answer = a }, stopped: () => false }, { title: 'Mukesh Ambani', url: '', site: 'Wikipedia', text, best: '' }, 60)
     console.log(`passage check: ${answer}`)
     expect(answer).toMatch(/business|chairman|Reliance/i)
     expect(answer).not.toMatch(/actor/i)

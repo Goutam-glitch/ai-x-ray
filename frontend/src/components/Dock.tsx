@@ -57,7 +57,7 @@ export function Dock() {
   const can = idle && segments.length > 0
   const text = status.kind === 'loading' ? `Getting the model ready, ${Math.round(status.share * 100)}% of ${MODEL.megabytes} MB. This is only needed the first time.`
     : status.kind === 'preparing' ? 'Starting the model. This takes a few seconds.'
-    : status.kind === 'searching' ? 'Looking on Wikipedia' : status.kind === 'reading' ? 'Reading your question' : status.kind === 'writing' ? 'Writing the answer' : null
+    : status.kind === 'searching' ? 'Looking it up' : status.kind === 'reading' ? 'Reading your question' : status.kind === 'writing' ? 'Writing the answer' : null
   return (
     <footer className="border-t border-line bg-panel px-4 pb-4 pt-3">
       <div className="mb-3 flex items-center gap-3">

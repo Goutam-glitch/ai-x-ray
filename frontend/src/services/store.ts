@@ -7,6 +7,8 @@ import { MAX_NEW, MAX_NEW_LITE, MODEL } from './models'
 import { loadSessions, saveSessions, type Session } from './sessions'
 import type { StageId, Trace } from './trace'
 import { findPictures, type Picture } from './pictures'
+import { exactFact } from './facts'
+import { resolve } from './followup'
 import { hasTopic, isFactual, lookUp, type Page, type Source } from './wiki'
 
 export type Status = { kind: 'idle' } | { kind: 'loading'; share: number } | { kind: 'preparing' } | { kind: 'searching' } | { kind: 'reading' } | { kind: 'writing' }
@@ -66,6 +68,9 @@ const modelBase = () => new URL(`${MODEL.id}/`, import.meta.env.VITE_MODEL_HOST 
 export const useStore = create<State>((set, get) => {
   let question = ''
   let source: Source | null = null
+  /** Subject of the last answered question, so "how old is he?" works. */
+  let topic: string | null = null
+  let meant: string | null = null
   const closed = { block: null, head: null, pos: null }
   const receive = ({ data: m }: MessageEvent<FromWorker>) => {
     const t = get().trace
@@ -75,7 +80,7 @@ export const useStore = create<State>((set, get) => {
       case 'start':
         loaded = true
         return set({
-          trace: { id: crypto.randomUUID(), question, createdAt: Date.now(), ...m.data, passes: [], answer: '', ended: null, source },
+          trace: { id: crypto.randomUUID(), question, createdAt: Date.now(), ...m.data, passes: [], answer: '', ended: null, source, meant },
           status: { kind: 'writing' }, segments: [], playhead: 0, playing: false, tour: null, ...closed,
         })
       case 'pass': {
@@ -103,16 +108,24 @@ export const useStore = create<State>((set, get) => {
       question = q.trim()
       source = null
       const asked = ++run
+      meant = resolve(question, topic)
+      const full = meant ?? question
       set({ error: null, playing: false, tour: null, pictures: [], follow: true })
       const { facts, photos, lite } = get()
-      const pictured = photos && !lite && hasTopic(question)
-      if ((facts && isFactual(question)) || pictured) {
+      const pictured = photos && !lite && hasTopic(full)
+      const factual = facts && isFactual(full)
+      if (factual || pictured) {
         set({ status: { kind: 'searching' } })
         let page: Page | null = null
-        try { page = await lookUp(question) } catch { if (facts) set({ error: 'Wikipedia could not be reached, so the model is answering on its own.' }) }
-        if (page && facts && isFactual(question)) source = { title: page.title, url: page.url, text: page.text }
+        try {
+          const fact = factual ? await exactFact(full).catch(() => null) : null
+          if (fact) source = fact.source
+          if (!fact || (pictured && fact.topic)) page = await lookUp(fact?.topic ?? full)
+          topic = fact?.topic ?? page?.title ?? topic
+        } catch { if (facts && !source) set({ error: 'Wikipedia could not be reached, so the model is answering on its own.' }) }
+        if (page?.sure && factual && !source) source = { title: page.title, url: page.url, site: page.site, text: page.text, best: page.best }
         // Pictures arrive whenever they are ready. The answer never waits for them.
-        if (pictured) void findPictures(question, page).then((pictures) => { if (asked === run) set({ pictures }) })
+        if (pictured) void findPictures(full, page).then((pictures) => { if (asked === run) set({ pictures }) })
       }
       set({ status: loaded ? { kind: 'reading' } : { kind: 'loading', share: 0 } })
       if (!worker) {
@@ -120,7 +133,7 @@ export const useStore = create<State>((set, get) => {
         worker.onmessage = receive
         worker.onerror = () => { worker?.terminate(); worker = null; loaded = false; set({ status: { kind: 'idle' }, error: ERRORS.download }) }
       }
-      worker.postMessage({ type: 'run', question, base: modelBase(), source, limit: get().lite ? MAX_NEW_LITE : MAX_NEW } satisfies ToWorker)
+      worker.postMessage({ type: 'run', question: full, base: modelBase(), source, limit: get().lite ? MAX_NEW_LITE : MAX_NEW } satisfies ToWorker)
     },
     stop() { worker?.postMessage({ type: 'stop' } satisfies ToWorker) },
     seek(t) {
@@ -155,6 +168,6 @@ export const useStore = create<State>((set, get) => {
         set({ trace, segments, playhead: segments[4].end - 0.02, playing: false, ...(saved('toured', false) ? {} : { tour: 0 }) })
       } catch { /* the workspace works without it */ }
     },
-    clearSessions() { saveSessions([]); set({ sessions: [] }) },
+    clearSessions() { topic = null; saveSessions([]); set({ sessions: [] }) },
   }
 })

@@ -55,6 +55,8 @@ export interface Trace {
   /** null while generating */
   ended: 'complete' | 'limit' | 'stopped' | null
   source: Source | null
+  /** The full question the model got, when yours referred back to the last one. */
+  meant?: string | null
   /** True for the ready-made run that ships with the site. */
   example?: boolean
 }

@@ -26,7 +26,8 @@ The number of blocks never changes, because every question goes through all of t
 - The model does not know its name by itself. When you greet it or ask who it is, the app adds a short introduction and writes the first words of the reply, “I am AI X-Ray”. The model writes the rest, and the app says so under the answer. You can read it under Tokenization, “Show the wrapper”.
 - These models are tiny. Expect wrong facts and weak arithmetic.
 - Answers stop at 150 tokens, or 60 in light mode.
-- Factual questions are looked up on Wikipedia. It takes the first search result, which can be the wrong article, and a small model can misread it, so the passage is shown beside the answer.
+- Factual questions are looked up first: Wikidata for single facts, Wiktionary for meanings, Open-Meteo for weather, Wikipedia for the rest. The source’s own words are the main answer and the model’s version sits beside it. The lookup can still pick the wrong page.
+- Numbers and names in the model’s version that are not in the source are underlined. This catches invented details, not details used wrongly.
 - Simple sums are worked out by the app, not the model, and labelled that way.
 - Laptops start with the 360M model and phones with 135M. Settings can change that.
 - Pictures in the 3D view come from Wikipedia and Openverse under open licences. They illustrate the topic. The model reads only text.
@@ -49,6 +50,6 @@ To work on the interface offline, add `--random` to the build command. It makes 
 
 ## Privacy and secrets
 
-The model runs in the browser. The fact lookup and pictures, on by default, send the main words of the question to Wikipedia and Openverse. Turn both off and questions never leave the device. The repository holds no keys or passwords, and `.gitignore` blocks `.env` files and model weights.
+The model runs in the browser. The fact lookup and pictures, on by default, send the main words of the question to Wikipedia, Wikidata, a dictionary service, Open-Meteo and Openverse, whichever fits. Turn both off and questions never leave the device. The repository holds no keys or passwords, and `.gitignore` blocks `.env` files and model weights.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.

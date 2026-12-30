@@ -48,10 +48,10 @@ function Report({ trace }: { trace: Trace }) {
       </Block>
       <Block title="What the model received"><Tokens tokens={trace.tokens.slice(...trace.asked)} /></Block>
       <Block title="Evidence and sources">{trace.source ? <>
-        <p><a className="text-signal underline" href={trace.source.url} target="_blank" rel="noreferrer">{trace.source.title}, Wikipedia</a></p>
+        <p><a className="text-signal underline" href={trace.source.url} target="_blank" rel="noreferrer">{trace.source.title}, {trace.source.site}</a></p>
         <blockquote className="mt-2 border-l border-edge pl-3 text-soft">{trace.source.text}</blockquote>
-        <p className="mt-3">The model was given this passage to read (CC BY-SA). It may be the wrong article, and a small model can misread it, so compare the two yourself.</p></>
-        : <p>None. The model answered from its training alone. Turn on “Check facts on Wikipedia” in the workspace to give it a passage to read.</p>}</Block>
+        <p className="mt-3">The model was given this to read. It may be the wrong match, and a small model can misread it, so compare the two yourself.</p></>
+        : <p>None. The model answered from its training alone. Turn on “Look up facts” in the workspace to give it a passage to read.</p>}</Block>
       <Block title="Confidence"><p>No score is shown. Token probability measures how likely a word is, not whether a statement is true.</p></Block>
       <Block title="Model limits"><Rows items={[['Model', MODEL.name], ['Parameters', MODEL.params]]} />
         <p className="mt-3 text-soft">Leading assistants are many times larger. Expect wrong facts, weak arithmetic and little skill outside English.</p></Block>

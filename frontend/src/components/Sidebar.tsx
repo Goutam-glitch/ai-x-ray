@@ -15,11 +15,11 @@ export function Sidebar() {
       </section>
       <section className="grid gap-2 border-b border-line p-4 text-sm">
         <h2 className="font-semibold">Options</h2>
-        {([['simple', simple, 'Simple words', ''], ['facts', facts, 'Check facts on Wikipedia', 'Gives the AI a short passage to read before it answers.'], ['photos', photos, 'Show pictures', 'Pictures of your topic in the 3D view. Off in light mode.'], ['lite', lite, 'Light mode', 'For phones and older laptops: 2D view and shorter answers.']] as const).map(([k, on, name, note]) => (
+        {([['simple', simple, 'Simple words', ''], ['facts', facts, 'Look up facts', 'Uses Wikipedia, Wikidata, Wiktionary and Open-Meteo weather.'], ['photos', photos, 'Show pictures', 'Pictures of your topic in the 3D view. Off in light mode.'], ['lite', lite, 'Light mode', 'For phones and older laptops: 2D view and shorter answers.']] as const).map(([k, on, name, note]) => (
           <label key={k} className="flex cursor-pointer items-start gap-2.5"><input type="checkbox" className="mt-1 accent-signal" checked={on} onChange={(e) => setOption(k, e.target.checked)} />
             <span>{name}{note && <span className="block text-[13px] text-soft">{note}</span>}</span></label>
         ))}
-        <p className="text-[13px] text-dim">Facts and pictures send the main words of your question to Wikipedia and Openverse. Turn both off to keep questions on your device.</p>
+        <p className="text-[13px] text-dim">Facts and pictures send the main words of your question to those sites and to Openverse. Turn both off to keep questions on your device.</p>
       </section>
       <section className="p-4">
         <div className="flex items-center justify-between"><h2 className="text-sm font-semibold">Previous questions</h2>
